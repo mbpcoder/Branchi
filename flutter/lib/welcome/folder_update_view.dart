@@ -93,6 +93,9 @@ class _FolderUpdateViewState extends State<FolderUpdateView> {
       translate(
         'folder_update_repo_count',
       ).replaceAll('{n}', '${controller.repos.length}'),
+      translate('folder_update_branch_totals')
+          .replaceAll('{local}', '${controller.totalLocalBranches}')
+          .replaceAll('{remote}', '${controller.totalRemoteBranches}'),
     ];
     final last = controller.lastRunAt;
     if (last != null) {
@@ -447,7 +450,7 @@ class _RepoTable extends StatelessWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          repo.isDetached ? 'HEAD' : (repo.branch ?? ' '),
+                          _branchLine(repo),
                           style: b.mono(fontSize: 12, color: b.muted),
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -505,6 +508,23 @@ class _RepoTable extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  /// Current branch, then the branch counts once loaded.
+  static String _branchLine(FolderRepo repo) {
+    final current = repo.isDetached ? 'HEAD' : repo.branch;
+    final local = repo.localBranchCount;
+    final remote = repo.remoteBranchCount;
+    final counts = local == null || remote == null
+        ? null
+        : translate('folder_update_branch_counts')
+              .replaceAll('{local}', '$local')
+              .replaceAll('{remote}', '$remote');
+    final parts = [
+      if (current != null) current,
+      if (counts != null) counts,
+    ];
+    return parts.isEmpty ? ' ' : parts.join(' · ');
   }
 
   static String _detailText(FolderRepo repo) {

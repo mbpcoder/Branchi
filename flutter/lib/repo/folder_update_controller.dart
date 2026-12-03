@@ -28,6 +28,10 @@ class FolderRepo {
   String? branch;
   bool isDetached = false;
 
+  /// Branch counts; `null` until loaded. Remote excludes `<remote>/HEAD`.
+  int? localBranchCount;
+  int? remoteBranchCount;
+
   FolderRepoStatus status = FolderRepoStatus.idle;
 
   /// Translation key for the detail column (e.g. why it was skipped).
@@ -63,6 +67,12 @@ class FolderUpdateController extends ChangeNotifier {
 
   int countOf(FolderRepoStatus status) =>
       repos.where((r) => r.status == status).length;
+
+  /// Sum of the loaded branch counts of all repositories.
+  int get totalLocalBranches =>
+      repos.fold(0, (sum, r) => sum + (r.localBranchCount ?? 0));
+  int get totalRemoteBranches =>
+      repos.fold(0, (sum, r) => sum + (r.remoteBranchCount ?? 0));
 
   int get doneCount => repos
       .where(
@@ -121,6 +131,10 @@ class FolderUpdateController extends ChangeNotifier {
       final head = branches.where((b) => b.isHead && !b.isRemote);
       repo.isDetached = head.isEmpty;
       repo.branch = head.isEmpty ? null : head.first.name;
+      repo.localBranchCount = branches.where((b) => !b.isRemote).length;
+      repo.remoteBranchCount = branches
+          .where((b) => b.isRemote && !b.name.endsWith('/HEAD'))
+          .length;
     } catch (_) {
       // Branch is shown for information only; the run reports real errors.
     }
@@ -201,6 +215,8 @@ class FolderUpdateController extends ChangeNotifier {
         branch,
         isRemote: false,
       );
+      // The fetch may have added or pruned remote branches.
+      await _loadBranch(repo);
       if (!result.isSuccess) {
         final error = result.error!;
         if (error.contains('has diverged')) {
