@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../l10n/app_locale.dart';
 import '../models/repo_tab.dart';
+import '../repo/file_explorer.dart';
 import '../repo/git_actions.dart';
 import '../repo/repo_controller.dart';
 import '../shortcuts/app_shortcuts.dart';
@@ -20,7 +21,7 @@ const double kRepoToolbarHeight = 46;
 /// 1. `Branchi  [tab] [tab] [+]  …  ☾ 📌 ⚙` - the open tabs, with the
 ///    app-wide buttons.
 /// 2. `[branch]  [History | Changes N | Files | Report]  …
-///    [● Auto 1:42 ▾]  Fetch  Pull  [Push]` - the selected tab's
+///    📁 >_  [● Auto 1:42 ▾]  Fetch  Pull  [Push]` - the selected tab's
 ///    repository toolbar; only when that tab has a repository open
 ///    ([controller] non-null).
 ///
@@ -39,6 +40,8 @@ class AppTopBar extends StatelessWidget {
     required this.onToggleTheme,
     required this.isPinned,
     required this.onTogglePin,
+    this.repoPath,
+    this.onOpenTerminal,
   });
 
   final List<RepoTab> tabs;
@@ -55,6 +58,13 @@ class AppTopBar extends StatelessWidget {
   final VoidCallback onToggleTheme;
   final bool isPinned;
   final VoidCallback onTogglePin;
+
+  /// The active tab's repository folder, opened by the file explorer button.
+  final String? repoPath;
+
+  /// Opens a new terminal in the repository (same as the branch menu's
+  /// "Open in terminal").
+  final VoidCallback? onOpenTerminal;
 
   @override
   Widget build(BuildContext context) {
@@ -130,6 +140,14 @@ class AppTopBar extends StatelessWidget {
     );
   }
 
+  Future<void> _openFileExplorer(BuildContext context, String path) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final error = await openInFileExplorer(path);
+    if (error != null) {
+      messenger?.showSnackBar(SnackBar(content: Text(error)));
+    }
+  }
+
   Widget _buildRepoToolbar(BuildContext context, RepoController controller) {
     final b = context.branchi;
     return Container(
@@ -150,6 +168,31 @@ class AppTopBar extends StatelessWidget {
               ],
             ),
           ),
+          if (repoPath != null) ...[
+            _HoverBox(
+              tooltip: translate('bs_open_explorer'),
+              onTap: () => _openFileExplorer(context, repoPath!),
+              padding: const EdgeInsets.all(6),
+              child: Icon(Icons.folder_open_outlined, size: 16, color: b.muted),
+            ),
+            const SizedBox(width: 4),
+          ],
+          if (onOpenTerminal != null) ...[
+            _HoverBox(
+              tooltip: translate('bs_open_terminal'),
+              onTap: onOpenTerminal,
+              padding: const EdgeInsets.all(6),
+              child: Icon(Icons.terminal, size: 16, color: b.muted),
+            ),
+            const SizedBox(width: 4),
+          ],
+          if (repoPath != null || onOpenTerminal != null)
+            Container(
+              width: 1,
+              height: 18,
+              margin: const EdgeInsets.symmetric(horizontal: 8),
+              color: b.line,
+            ),
           AutoPullButton(
             watcher: controller.watcher,
             isBusy: controller.isPulling,

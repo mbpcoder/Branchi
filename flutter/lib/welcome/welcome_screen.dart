@@ -411,6 +411,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                 onToggleTheme: AppTheme.toggle,
                 isPinned: _isPinned,
                 onTogglePin: _togglePin,
+                repoPath: tab.path,
+                onOpenTerminal: tab.path == null ? null : _openNewTerminal,
               ),
               const UpdateBanner(),
               Expanded(
