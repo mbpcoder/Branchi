@@ -1,7 +1,7 @@
 # Branchi — a free, open-source git client for Windows, macOS and Linux
 
 <p align="center">
-  <img src="docs/branchi-demo.gif" width="820" alt="Branchi git client tour: update all repositories in a folder, activity reports, history with branch folders, the branch menu, activity log, changes, editor, terminal and keyboard shortcuts" />
+  <img src="docs/branchi-demo.gif" width="820" alt="Branchi git client tour: update all repositories in a folder, history, worktrees, changes, stashes, activity reports, editor, terminal and the light theme" />
 </p>
 
 **Branchi** is a free and open-source (MIT) desktop git client for Windows, macOS and Linux with a **Rust** core
@@ -14,6 +14,29 @@ repository and for each author**, a **built-in terminal**, and full
 If you are looking for a **git client for Windows or macOS**, a lighter
 **GitHub client for Windows or Mac**, or an alternative to Fork, Sourcetree,
 GitHub Desktop, GitKraken or TortoiseGit, give Branchi a try.
+
+## Contents
+
+- [Why Branchi](#why-branchi)
+- [Features at a glance](#features-at-a-glance)
+- [Screenshots](#screenshots)
+- [Install](#install)
+- [Features](#features)
+  - [History, changes and files](#history-changes-and-files)
+  - [Stashes](#stashes)
+  - [Branches](#branches)
+  - [Worktrees](#worktrees)
+  - [Pull, push and auto-pull](#pull-push-and-auto-pull)
+  - [Tabs for many repositories](#tabs-for-many-repositories)
+  - [Update all repositories in a folder](#update-all-repositories-in-a-folder)
+  - [Reports](#reports)
+  - [Built-in terminal](#built-in-terminal)
+  - [Activity and keyboard shortcuts](#activity-and-keyboard-shortcuts)
+  - [Languages, RTL and calendars](#languages-rtl-and-calendars)
+- [Branchi and other git clients](#branchi-and-other-git-clients)
+- [Building from source](#building-from-source)
+- [Code signing policy](#code-signing-policy)
+- [License](#license)
 
 ## Why Branchi
 
@@ -46,6 +69,11 @@ That is what Branchi is being built for.
 - Stage, unstage, revert and commit — or commit and push in one step
 - Tick exactly the files to commit, staged or not, as a list or grouped by
   directory; ignored files can be shown and committed too
+- Discard the changes of a file, a folder, the ticked files or everything;
+  new files are only deleted if you say so
+- Stashes: save all or only the ticked files, preview, apply, pop, drop, or
+  start a branch from one
+- Worktrees: work on several branches at once, each in its own folder and tab
 - Fetch, pull (fast-forward) and push, plus remote management
 - HTTP, HTTPS or SOCKS5 proxy (e.g. `ssh -D`) for git, for all repositories or per repository
 - Auto-pull branch watcher that keeps the current branch up to date
@@ -63,31 +91,44 @@ That is what Branchi is being built for.
 ## Screenshots
 
 <p>
-  <img src="docs/screenshots/folder-update.png" width="400" alt="Update all git repositories in a folder" />
-  <img src="docs/screenshots/report-author.png" width="400" alt="Git activity report for one author" />
+  <img src="docs/screenshots/history.png" width="400" alt="History, dark" />
+  <img src="docs/screenshots/history-light.png" width="400" alt="History, light" />
 </p>
 <p>
+  <img src="docs/screenshots/changes.png" width="400" alt="Changes and commit" />
+  <img src="docs/screenshots/changes-light.png" width="400" alt="Changes and commit, light" />
+</p>
+<p>
+  <img src="docs/screenshots/worktrees.png" width="400" alt="Worktrees and branch switcher in the branch button" />
+  <img src="docs/screenshots/branch-menu.png" width="400" alt="Branch menu: merge, rebase, new branch, push and delete" />
+</p>
+<p>
+  <img src="docs/screenshots/stashes.png" width="400" alt="Stashes" />
+  <img src="docs/screenshots/stashes-light.png" width="400" alt="Stashes, light" />
+</p>
+<p>
+  <img src="docs/screenshots/report.png" width="400" alt="Git activity report for a repository" />
+  <img src="docs/screenshots/report-light.png" width="400" alt="Git activity report, light" />
+</p>
+<p>
+  <img src="docs/screenshots/report-author.png" width="400" alt="Git activity report for one author" />
   <img src="docs/screenshots/report-date-range.png" width="400" alt="Report with a custom date range" />
+</p>
+<p>
+  <img src="docs/screenshots/folder-update.png" width="400" alt="Update all git repositories in a folder" />
   <img src="docs/screenshots/report-persian.png" width="400" alt="Branchi in Persian with the Jalali calendar" />
 </p>
 <p>
-  <img src="docs/screenshots/history.png" width="400" alt="Branchi history view (dark)" />
-  <img src="docs/screenshots/history-light.png" width="400" alt="Branchi history view (light)" />
+  <img src="docs/screenshots/editor.png" width="400" alt="File editor" />
+  <img src="docs/screenshots/editor-light.png" width="400" alt="File editor, light" />
 </p>
 <p>
-  <img src="docs/screenshots/changes.png" width="400" alt="Branchi changes and commit view" />
-  <img src="docs/screenshots/editor.png" width="400" alt="Branchi file editor" />
-</p>
-<p>
-  <img src="docs/screenshots/branch-menu.png" width="400" alt="Branch menu: merge, rebase, new branch, push and delete" />
   <img src="docs/screenshots/activity.png" width="400" alt="Activity log of git actions, grouped by day" />
-</p>
-<p>
-  <img src="docs/screenshots/settings-shortcuts.png" width="400" alt="Keyboard shortcuts in Settings" />
-  <img src="docs/screenshots/settings.png" width="400" alt="Branchi branch watcher settings" />
-</p>
-<p>
   <img src="docs/screenshots/welcome.png" width="400" alt="Branchi start page" />
+</p>
+<p>
+  <img src="docs/screenshots/settings.png" width="400" alt="Git settings: identity, proxy and branch watcher" />
+  <img src="docs/screenshots/settings-shortcuts.png" width="400" alt="Keyboard shortcuts in Settings" />
 </p>
 
 ## Install
@@ -127,7 +168,15 @@ To build it yourself, see [Building from source](#building-from-source).
 Browse the commit history next to your local and remote branches, search
 commits, and open any commit to see its diff file by file. The **Changes**
 view stages, unstages and reverts files and commits, or commits and pushes
-in one step. The **Files** view is a file tree with a built-in code editor.
+in one step. Right-click a file or folder to discard its changes, or use
+**Discard all** for everything unstaged. The **Files** view is a file tree with a built-in code editor.
+
+### Stashes
+**Stash…** in the Changes view puts your changes aside, all of them or only
+the ticked files, with or without new files. Switch from **Files** to
+**Stashes** to see what each one holds and apply, pop or drop it, or create a
+branch from it. A stash never overwrites a file you have changed since:
+Branchi stops and names the file.
 
 ### Branches
 Local branches are grouped into folders by their prefix (`feature/`,
@@ -140,6 +189,13 @@ branch into it, start a new branch from it, push it or delete it. Deleting a
 remote branch deletes it on the server; deleting a local branch with commits
 that aren't in the base branch asks a second time and says how many commits
 would be lost.
+
+### Worktrees
+A worktree is a second folder of the same repository with another branch
+checked out. The branch button in the top bar lists them, with how many
+files are changed in each; click one to open it in its own tab, or choose
+**New worktree…**. The `⋯` menu opens one in the terminal or file manager,
+locks it or removes it.
 
 ### Pull, push and auto-pull
 Fetch, pull and push from the top bar. Pulls are fast-forward only, so your

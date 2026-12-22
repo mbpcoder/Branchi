@@ -448,6 +448,25 @@ pub unsafe extern "C" fn branchi_revert_file(
     result_to_c_string(result)
 }
 
+/// Discards working-tree changes to several files at once. `paths` is a
+/// JSON array; see [`GitRepo::discard_files`].
+///
+/// # Safety
+/// `path` and `paths` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_discard_files(
+    path: *const c_char,
+    paths: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let paths = c_str_to_string(paths);
+    let result = serde_json::from_str::<Vec<String>>(&paths)
+        .map_err(anyhow::Error::from)
+        .and_then(|paths| GitRepo::open(&path)?.discard_files(&paths));
+    result_to_c_string(result)
+}
+
 /// Commits the current index in the repository at `path` with `message`,
 /// using the repository's configured `user.name`/`user.email` as both
 /// author and committer. Returns the new commit's id as a JSON string:
@@ -936,4 +955,158 @@ pub unsafe extern "C" fn branchi_skip_rebase_commit(path: *const c_char) -> *mut
     let path = c_str_to_string(path);
     let result = GitRepo::open(&path).and_then(|repo| repo.skip_rebase_commit());
     result_to_json_c_string(result)
+}
+
+unsafe fn json_result<T: Serialize>(
+    path: *const c_char,
+    run: impl FnOnce(&mut GitRepo) -> anyhow::Result<T>,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    result_to_json_c_string(GitRepo::open(&path).and_then(|mut repo| run(&mut repo)))
+}
+
+/// Every stash, newest first: `{"ok": [StashEntry]}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `path` must be a valid, NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_stashes(path: *const c_char) -> *mut c_char {
+    json_result(path, |repo| repo.stashes())
+}
+
+/// The files changed in stash `id`, like [`branchi_commit_diff`].
+///
+/// # Safety
+/// All arguments must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_stash_files(
+    path: *const c_char,
+    id: *const c_char,
+) -> *mut c_char {
+    let id = c_str_to_string(id);
+    json_result(path, |repo| repo.stash_files(&id))
+}
+
+/// Stashes changes; `options` is a JSON [`crate::stash::StashOptions`].
+///
+/// # Safety
+/// All arguments must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_stash_save(
+    path: *const c_char,
+    options: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let options = c_str_to_string(options);
+    let result = serde_json::from_str(&options)
+        .map_err(anyhow::Error::from)
+        .and_then(|options| GitRepo::open(&path)?.stash_save(&options));
+    result_to_c_string(result)
+}
+
+/// Applies stash `id`, and drops it with `pop`. Returns the conflicted
+/// files: `{"ok": ["..."]}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `path` and `id` must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_stash_apply(
+    path: *const c_char,
+    id: *const c_char,
+    pop: bool,
+) -> *mut c_char {
+    let id = c_str_to_string(id);
+    json_result(path, |repo| repo.stash_apply(&id, pop))
+}
+
+/// Deletes stash `id`.
+///
+/// # Safety
+/// All arguments must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_stash_drop(
+    path: *const c_char,
+    id: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let id = c_str_to_string(id);
+    result_to_c_string(GitRepo::open(&path).and_then(|mut repo| repo.stash_drop(&id)))
+}
+
+/// Moves stash `id` to a new branch `name`; see [`GitRepo::stash_branch`].
+///
+/// # Safety
+/// All arguments must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_stash_branch(
+    path: *const c_char,
+    id: *const c_char,
+    name: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let id = c_str_to_string(id);
+    let name = c_str_to_string(name);
+    result_to_c_string(GitRepo::open(&path).and_then(|mut repo| repo.stash_branch(&id, &name)))
+}
+
+/// All worktrees: `{"ok": [WorktreeInfo]}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `path` must be a valid, NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_worktrees(path: *const c_char) -> *mut c_char {
+    json_result(path, |repo| repo.worktrees())
+}
+
+/// Creates a worktree; see [`GitRepo::add_worktree`]. An empty `start`
+/// means `branch` exists already.
+///
+/// # Safety
+/// All arguments must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_add_worktree(
+    path: *const c_char,
+    folder: *const c_char,
+    branch: *const c_char,
+    start: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let folder = c_str_to_string(folder);
+    let branch = c_str_to_string(branch);
+    let start = c_str_to_string(start);
+    let start = (!start.is_empty()).then_some(start.as_str());
+    let result = GitRepo::open(&path).and_then(|repo| repo.add_worktree(&folder, &branch, start));
+    result_to_c_string(result)
+}
+
+/// Locks or unlocks the worktree in `folder`.
+///
+/// # Safety
+/// `path` and `folder` must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_lock_worktree(
+    path: *const c_char,
+    folder: *const c_char,
+    locked: bool,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let folder = c_str_to_string(folder);
+    let result = GitRepo::open(&path).and_then(|repo| repo.set_worktree_locked(&folder, locked));
+    result_to_c_string(result)
+}
+
+/// Removes the worktree in `folder`; see [`GitRepo::remove_worktree`].
+///
+/// # Safety
+/// `path` and `folder` must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_remove_worktree(
+    path: *const c_char,
+    folder: *const c_char,
+    force: bool,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let folder = c_str_to_string(folder);
+    let result = GitRepo::open(&path).and_then(|repo| repo.remove_worktree(&folder, force));
+    result_to_c_string(result)
 }

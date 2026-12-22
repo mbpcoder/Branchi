@@ -79,6 +79,7 @@ class WorkingChangesDetail extends StatefulWidget {
     required this.onStage,
     required this.onUnstage,
     required this.onRevert,
+    required this.onDiscard,
     required this.onCommit,
     required this.onCommitAndPush,
     required this.onOpenFile,
@@ -91,12 +92,16 @@ class WorkingChangesDetail extends StatefulWidget {
     required this.onShowIgnoredChanged,
     required this.ignored,
     required this.loadIgnoredFolder,
+    this.header,
     this.loadDiff,
     this.mergeState,
     this.onResolveConflict,
     this.onAbortMerge,
     this.onSkipRebaseCommit,
   });
+
+  /// Shown above the file list.
+  final Widget? header;
 
   final List<StatusEntry> status;
   final bool isLoading;
@@ -105,6 +110,9 @@ class WorkingChangesDetail extends StatefulWidget {
   final FutureOr<void> Function(StatusEntry entry) onStage;
   final FutureOr<void> Function(StatusEntry entry) onUnstage;
   final FutureOr<void> Function(StatusEntry entry) onRevert;
+
+  /// Discards the unstaged changes of several files, after asking.
+  final Future<void> Function(List<StatusEntry> entries) onDiscard;
 
   /// Commits the given files, or everything staged when `paths` is null (to
   /// finish a merge or rebase).
@@ -414,21 +422,71 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
     }
   }
 
+  /// Not while a merge or rebase waits, where it could lose resolved work.
+  bool get _canDiscard =>
+      widget.mergeState == null &&
+      !_isBulkUpdating &&
+      !_isCommitting &&
+      !widget.isLoading;
+
+  Future<void> _discard(List<StatusEntry> entries) async {
+    final files = entries
+        .where((e) => e.unstaged != FileChangeStatus.conflicted)
+        .toList();
+    if (files.isEmpty || !_canDiscard) return;
+    setState(() => _isBulkUpdating = true);
+    try {
+      await widget.onDiscard(files);
+    } finally {
+      if (mounted) setState(() => _isBulkUpdating = false);
+    }
+  }
+
+  Future<String?> _showMenuAt(
+    Offset position,
+    List<PopupMenuEntry<String>> items,
+  ) {
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    return showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        position & const Size(1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: items,
+    );
+  }
+
+  Future<void> _showFolderMenu(
+    Offset position,
+    List<StatusEntry> entries,
+  ) async {
+    final action = await _showMenuAt(position, [
+      PopupMenuItem(
+        value: 'discard',
+        enabled: _canDiscard,
+        child: Text(translate('changes_discard_folder')),
+      ),
+    ]);
+    if (mounted && action == 'discard') await _discard(entries);
+  }
+
   Future<void> _showRowMenu(
     Offset position,
     StatusEntry entry,
     _Section section,
   ) async {
     final staged = section == _Section.staged;
-    final overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    final action = await showMenu<String>(
-      context: context,
-      position: RelativeRect.fromRect(
-        position & const Size(1, 1),
-        Offset.zero & overlay.size,
-      ),
-      items: [
+    // Offered on a ticked file, for all the ticked ones.
+    final ticked = section == _Section.unstaged &&
+            _canPick &&
+            _isTicked(entry.path, section)
+        ? _unstaged.where((e) => _isTicked(e.path, section)).toList()
+        : const <StatusEntry>[];
+    final action = await _showMenuAt(
+      position,
+      [
         PopupMenuItem(
             value: 'open', child: Text(translate('changes_open_in_editor'))),
         if (staged)
@@ -440,6 +498,13 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
         if (entry.unstaged != null && section != _Section.ignored)
           PopupMenuItem(
               value: 'revert', child: Text(translate('changes_discard'))),
+        if (ticked.length > 1)
+          PopupMenuItem(
+            value: 'discard_selected',
+            enabled: _canDiscard,
+            child: Text(translate('changes_discard_selected')
+                .replaceAll('{count}', '${ticked.length}')),
+          ),
       ],
     );
     if (!mounted) return;
@@ -452,6 +517,8 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
         await widget.onUnstage(entry);
       case 'revert':
         await widget.onRevert(entry);
+      case 'discard_selected':
+        await _discard(ticked);
     }
   }
 
@@ -473,6 +540,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  ?widget.header,
                   _buildToolbar(context),
                   Expanded(child: _buildFileList(context)),
                   _buildCommitForm(context),
@@ -588,6 +656,10 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
           onAction: busy || unstaged.isEmpty
               ? null
               : () => _bulk(unstaged, widget.onStage),
+          dangerAction: translate('changes_discard_all'),
+          onDangerAction: !_canDiscard || unstaged.isEmpty
+              ? null
+              : () => _discard(unstaged),
           checkbox: _groupCheckbox(unstaged, _Section.unstaged),
         ),
         ..._rows(unstaged, _Section.unstaged),
@@ -696,6 +768,9 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
             depth,
             checkbox: _groupCheckbox(dir.allFiles.toList(), section),
             children: () => _treeRows(dir, section, depth + 1),
+            onSecondaryTap: section == _Section.unstaged
+                ? (pos) => _showFolderMenu(pos, dir.allFiles.toList())
+                : null,
           ),
         for (final e in node.sortedFiles) _row(e, section, depth: depth),
       ];
@@ -706,6 +781,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
     int depth, {
     required List<Widget> Function() children,
     Widget? checkbox,
+    ValueChanged<Offset>? onSecondaryTap,
   }) {
     final key = '${section.name}:${dir.path}';
     final expanded = !_collapsed.contains(key);
@@ -721,6 +797,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
         onTap: () => setState(() {
           if (!_collapsed.remove(key)) _collapsed.add(key);
         }),
+        onSecondaryTap: onSecondaryTap,
       ),
       if (expanded) ...children(),
     ];
@@ -1229,6 +1306,8 @@ class _SectionHeader extends StatelessWidget {
     required this.label,
     required this.action,
     required this.onAction,
+    this.dangerAction,
+    this.onDangerAction,
     this.checkbox,
   });
 
@@ -1236,6 +1315,10 @@ class _SectionHeader extends StatelessWidget {
   final String label;
   final String action;
   final VoidCallback? onAction;
+
+  /// A second, destructive action, shown in red before [action].
+  final String? dangerAction;
+  final VoidCallback? onDangerAction;
   final Widget? checkbox;
 
   @override
@@ -1256,6 +1339,14 @@ class _SectionHeader extends StatelessWidget {
               ),
             ),
           ),
+          if (dangerAction != null) ...[
+            _TextAction(
+              label: dangerAction!,
+              onTap: onDangerAction,
+              color: b.del,
+            ),
+            const SizedBox(width: 14),
+          ],
           _TextAction(label: action, onTap: onAction),
         ],
       ),
@@ -1264,10 +1355,13 @@ class _SectionHeader extends StatelessWidget {
 }
 
 class _TextAction extends StatefulWidget {
-  const _TextAction({required this.label, required this.onTap});
+  const _TextAction({required this.label, required this.onTap, this.color});
 
   final String label;
   final VoidCallback? onTap;
+
+  /// Muted when null.
+  final Color? color;
 
   @override
   State<_TextAction> createState() => _TextActionState();
@@ -1294,7 +1388,7 @@ class _TextActionState extends State<_TextAction> {
                 ? b.muted.withValues(alpha: 0.5)
                 : _hover
                     ? b.fg
-                    : b.muted,
+                    : widget.color ?? b.muted,
           ),
         ),
       ),
@@ -1384,6 +1478,7 @@ class _FolderRow extends StatelessWidget {
     required this.checkbox,
     required this.reserveCheckbox,
     required this.onTap,
+    this.onSecondaryTap,
   });
 
   final String label;
@@ -1395,6 +1490,7 @@ class _FolderRow extends StatelessWidget {
   /// Keeps the checkbox's space when there is none, so names line up.
   final bool reserveCheckbox;
   final VoidCallback onTap;
+  final ValueChanged<Offset>? onSecondaryTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1403,6 +1499,9 @@ class _FolderRow extends StatelessWidget {
       type: MaterialType.transparency,
       child: InkWell(
         onTap: onTap,
+        onSecondaryTapUp: onSecondaryTap == null
+            ? null
+            : (d) => onSecondaryTap!(d.globalPosition),
         hoverColor: b.hover,
         child: Tooltip(
           message: path,

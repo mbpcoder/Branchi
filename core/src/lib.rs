@@ -14,6 +14,8 @@ pub mod git;
 pub mod logging;
 pub mod merge;
 mod socks;
+pub mod stash;
+pub mod worktree;
 
 pub fn welcome_message() -> String {
     "Welcome to Branchi".to_string()
