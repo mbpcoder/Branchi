@@ -1,12 +1,12 @@
 {
-  "version": "0.7.16",
+  "version": "0.7.20",
   "description": "A git client with a Rust core and a Flutter UI.",
   "homepage": "https://github.com/mbpcoder/Branchi",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/mbpcoder/Branchi/releases/download/v0.7.16/branchi-windows.zip",
-      "hash": "4d8ed571fda30f55bb529bed4a6bbcfa34966e3cdc300f6080361e39261b3848"
+      "url": "https://github.com/mbpcoder/Branchi/releases/download/v0.7.20/branchi-windows.zip",
+      "hash": "9905e18c640b95193cdefae3b9ce98591154e152a9913eb05fc38cbdfa089d7e"
     }
   },
   "bin": "branchi.exe",
