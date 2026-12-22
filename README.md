@@ -1,6 +1,17 @@
 # Branchi — a free, open-source git client for Windows, macOS and Linux
 
 <p align="center">
+  <b>English</b> ·
+  <a href="docs/readme/README.fa.md">فارسی</a> ·
+  <a href="docs/readme/README.ar.md">العربية</a> ·
+  <a href="docs/readme/README.zh-CN.md">简体中文</a> ·
+  <a href="docs/readme/README.pt-BR.md">Português (Brasil)</a> ·
+  <a href="docs/readme/README.es.md">Español</a> ·
+  <a href="docs/readme/README.ja.md">日本語</a> ·
+  <a href="docs/readme/README.ru.md">Русский</a>
+</p>
+
+<p align="center">
   <img src="docs/branchi-demo.gif" width="820" alt="Branchi git client tour: update all repositories in a folder, history, worktrees, changes, stashes, activity reports, editor, terminal and the light theme" />
 </p>
 
@@ -85,7 +96,8 @@ That is what Branchi is being built for.
 - Built-in terminal with multiple terminal tabs
 - Activity log of every git action, grouped by day
 - Keyboard shortcuts for sections, panels and tabs, listed in Settings
-- Light and dark themes, accent colors, English, Persian and Arabic
+- Light and dark themes and accent colors
+- Eight interface languages, including Persian, Arabic, Chinese and Spanish
 - No separate Git install needed for everyday work — the git engine is built in
 
 ## Screenshots
@@ -251,8 +263,9 @@ with what it changed and why anything failed. Keyboard shortcuts (on macOS,
 The list is also in **Settings → Keyboard shortcuts**.
 
 ### Languages, RTL and calendars
-English, Persian and Arabic, with a full right-to-left layout. Dates follow
-the **Calendar** setting: automatic (Jalali for Persian), Gregorian or Jalali.
+English, Persian, Arabic, Simplified Chinese, Brazilian Portuguese, Spanish,
+Japanese and Russian, with a full right-to-left layout for Persian and Arabic.
+Dates follow the **Calendar** setting: automatic (Jalali for Persian), Gregorian or Jalali.
 
 ## Branchi and other git clients
 

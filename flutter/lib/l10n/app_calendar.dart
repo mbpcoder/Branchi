@@ -122,6 +122,16 @@ class AppCalendar {
         return const ['د', 'س', 'چ', 'پ', 'ج', 'ش', 'ی'];
       case 'ar':
         return const ['ن', 'ث', 'ر', 'خ', 'ج', 'س', 'ح'];
+      case 'zh':
+        return const ['一', '二', '三', '四', '五', '六', '日'];
+      case 'pt':
+        return const ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'];
+      case 'es':
+        return const ['lu', 'ma', 'mi', 'ju', 'vi', 'sá', 'do'];
+      case 'ja':
+        return const ['月', '火', '水', '木', '金', '土', '日'];
+      case 'ru':
+        return const ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
       default:
         return const ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
     }
@@ -140,15 +150,33 @@ class AppCalendar {
           'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', //
           'الأحد',
         ];
+      case 'zh':
+        return const ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+      case 'pt':
+        return const ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'];
+      case 'es':
+        return const ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
+      case 'ja':
+        return const ['月', '火', '水', '木', '金', '土', '日'];
+      case 'ru':
+        return const ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
       default:
         return const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     }
   }
 
+  /// Languages whose months shorten to their first three letters.
+  bool get _hasShortMonths =>
+      const {'en', 'pt', 'es', 'ru'}.contains(languageCode);
+
+  /// Chinese and Japanese put the year first: "2026年9月8日".
+  bool get _isYearFirst =>
+      (languageCode == 'zh' || languageCode == 'ja') && !isJalali;
+
   String monthName(int month, {bool short = false}) {
     final names = _monthNames();
     final name = names[month - 1];
-    if (short && languageCode == 'en' && !isJalali) {
+    if (short && _hasShortMonths && !isJalali) {
       return name.substring(0, 3);
     }
     return name;
@@ -177,6 +205,27 @@ class AppCalendar {
           'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', //
           'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر',
         ];
+      case 'zh':
+      case 'ja':
+        return const [
+          '1月', '2月', '3月', '4月', '5月', '6月', '7月', //
+          '8月', '9月', '10月', '11月', '12月',
+        ];
+      case 'pt':
+        return const [
+          'janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', //
+          'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro',
+        ];
+      case 'es':
+        return const [
+          'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', //
+          'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
+        ];
+      case 'ru':
+        return const [
+          'январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', //
+          'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь',
+        ];
       default:
         return const [
           'January', 'February', 'March', 'April', 'May', 'June', 'July', //
@@ -202,7 +251,8 @@ class AppCalendar {
     if (languageCode == 'en' && !isJalali) {
       return '${monthName(c.month, short: true)} ${c.day}';
     }
-    return '${digits(c.day)} ${monthName(c.month)}';
+    if (_isYearFirst) return '${monthName(c.month)}${c.day}日';
+    return '${digits(c.day)} ${monthName(c.month, short: _hasShortMonths)}';
   }
 
   /// "Sep 8, 2026" / "۱۷ شهریور ۱۴۰۵".
@@ -211,18 +261,22 @@ class AppCalendar {
     if (languageCode == 'en' && !isJalali) {
       return '${monthName(c.month, short: true)} ${c.day}, ${c.year}';
     }
-    return '${digits(c.day)} ${monthName(c.month)} ${digits(c.year)}';
+    if (_isYearFirst) return '${c.year}年${monthName(c.month)}${c.day}日';
+    return '${digits(c.day)} ${monthName(c.month, short: _hasShortMonths)} '
+        '${digits(c.year)}';
   }
 
   /// "September 2026" / "شهریور ۱۴۰۵".
-  String formatMonthYear(int year, int month) =>
-      '${monthName(month)} ${digits(year)}';
+  String formatMonthYear(int year, int month) => _isYearFirst
+      ? '$year年${monthName(month)}'
+      : '${monthName(month)} ${digits(year)}';
 
   /// "Sep" / "شهریور", with the year when [withYear].
   String formatMonth(DateTime date, {bool withYear = false}) {
     final c = fromDateTime(date);
     final name = monthName(c.month, short: true);
-    return withYear ? '$name ${digits(c.year)}' : name;
+    if (!withYear) return name;
+    return _isYearFirst ? '${c.year}年$name' : '$name ${digits(c.year)}';
   }
 
   /// "2026-09-08" / "1405-06-17", always Western digits so it can be typed.
