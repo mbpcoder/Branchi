@@ -7,6 +7,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use crate::git::{CommitInfo, GitRepo};
+use crate::hooks::HookFailed;
 
 /// How [`GitRepo::merge`] combines the branches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,7 +184,8 @@ impl GitRepo {
 
     /// Merges branch `source` (local or remote) into the current branch.
     /// With conflicts, the merge is left in progress (see
-    /// [`merge_state`](Self::merge_state)) and finished by committing.
+    /// [`merge_state`](Self::merge_state)) and finished by committing. When
+    /// a commit hook refuses it, the merge is undone.
     pub fn merge(&self, source: &str, mode: MergeMode, message: &str) -> Result<MergeOutcome> {
         if self.merge_state()?.is_some() {
             bail!("A merge is already in progress. Finish or abort it first.");
@@ -246,7 +248,19 @@ impl GitRepo {
             });
         }
 
-        let id = self.commit_with_configured_identity(message)?;
+        let first_hook = if squash {
+            "pre-commit"
+        } else {
+            "pre-merge-commit"
+        };
+        let id = match self.commit_index(message, Some(first_hook)) {
+            Err(e) if e.is::<HookFailed>() => {
+                // The files had no changes of their own before.
+                self.abort_merge()?;
+                return Err(e);
+            }
+            result => result?,
+        };
         Ok(MergeOutcome {
             result: MergeResult::Committed,
             commit_id: Some(id),

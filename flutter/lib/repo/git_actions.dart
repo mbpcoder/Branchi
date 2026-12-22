@@ -13,10 +13,15 @@ import 'models.dart';
 /// Result of a git action: whether it succeeded and, on failure, a message
 /// suitable for showing to the user.
 class GitActionResult {
-  const GitActionResult.success() : error = null;
-  const GitActionResult.failure(this.error);
+  const GitActionResult.success()
+      : error = null,
+        hook = null;
+  const GitActionResult.failure(this.error, {this.hook});
 
   final String? error;
+
+  /// The git hook that stopped it, if one did.
+  final HookFailure? hook;
   bool get isSuccess => error == null;
 }
 
@@ -479,24 +484,32 @@ class GitActions {
     String path,
     String message, {
     CommitPaths? paths,
+    bool skipHooks = false,
   }) async {
     final ffi = GitFfi.instanceOrNull;
     if (ffi == null) return const GitActionResult.failure(_missingLibraryError);
 
     String? error;
+    HookFailure? hook;
     ActionStats? stats;
     try {
       stats = await Isolate.run(() {
         final before = _tryResolve(ffi, path, 'HEAD');
         if (paths == null) {
-          ffi.commit(path, message);
+          ffi.commit(path, message, skipHooks: skipHooks);
         } else {
-          ffi.commitSelected(path, message, jsonEncode(paths));
+          ffi.commitSelected(
+            path,
+            message,
+            jsonEncode(paths),
+            skipHooks: skipHooks,
+          );
         }
         return _tryStats(ffi, path, before, 'HEAD', withCommits: false);
       });
     } on GitFfiException catch (e) {
       error = e.message;
+      hook = e.hook;
     } catch (e) {
       error = e.toString();
     }
@@ -508,11 +521,12 @@ class GitActions {
     );
     return error == null
         ? const GitActionResult.success()
-        : GitActionResult.failure(error);
+        : GitActionResult.failure(error, hook: hook);
   }
 
-  /// Runs a core call that returns an error or null, off the UI thread, and
-  /// logs it in Activity as [label].
+  /// Runs a core call that returns an error or null, or throws a
+  /// [GitFfiException], off the UI thread, and logs it in Activity as
+  /// [label].
   static Future<GitActionResult> run(
     String label,
     String? Function(GitFfi ffi) call,
@@ -520,17 +534,17 @@ class GitActions {
     final ffi = GitFfi.instanceOrNull;
     if (ffi == null) return const GitActionResult.failure(_missingLibraryError);
 
-    final error = await Isolate.run(() {
+    final (error, hook) = await Isolate.run(() {
       try {
-        return call(ffi);
+        return (call(ffi), null);
       } on GitFfiException catch (e) {
-        return e.message;
+        return (e.message, e.hook);
       }
     });
     ActionLog.instance.record(label, success: error == null, detail: error);
     return error == null
         ? const GitActionResult.success()
-        : GitActionResult.failure(error);
+        : GitActionResult.failure(error, hook: hook);
   }
 
   /// Pushes local branch [name] to its upstream's remote. Without an
@@ -539,14 +553,20 @@ class GitActions {
     String path,
     String name, {
     String? remote,
+    bool skipHooks = false,
   }) async {
     final ffi = GitFfi.instanceOrNull;
     if (ffi == null) return const GitActionResult.failure(_missingLibraryError);
 
     // Counted before pushing: what the upstream doesn't have yet.
-    final (error, stats) = await Isolate.run(() {
+    final (error, hook, stats) = await Isolate.run(() {
       final stats = _tryStats(ffi, path, '$name@{upstream}', 'refs/heads/$name');
-      return (ffi.push(path, name, remote), stats);
+      try {
+        ffi.push(path, name, remote, skipHooks: skipHooks);
+        return (null, null, stats);
+      } on GitFfiException catch (e) {
+        return (e.message, e.hook, stats);
+      }
     });
     ActionLog.instance.record(
       'push $name',
@@ -556,7 +576,7 @@ class GitActions {
     );
     return error == null
         ? const GitActionResult.success()
-        : GitActionResult.failure(error);
+        : GitActionResult.failure(error, hook: hook);
   }
 
   /// [rev]'s commit id, or null if it doesn't resolve or can't be read.

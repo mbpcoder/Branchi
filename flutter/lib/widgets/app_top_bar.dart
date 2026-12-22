@@ -5,8 +5,10 @@ import '../models/repo_tab.dart';
 import '../repo/choose_remote.dart';
 import '../repo/file_explorer.dart';
 import '../repo/git_actions.dart';
+import '../repo/hooks/hooks_dialog.dart';
 import '../repo/remotes_dialog.dart';
 import '../repo/repo_controller.dart';
+import '../repo/submodules/submodules_dialog.dart';
 import '../shortcuts/app_shortcuts.dart';
 import '../theme/app_theme.dart';
 import 'auto_pull_button.dart';
@@ -24,7 +26,7 @@ const double kRepoToolbarHeight = 46;
 /// 1. `Branchi  [tab] [tab] [+]  …  ☾ 📌 ⚙` - the open tabs, with the
 ///    app-wide buttons.
 /// 2. `[branch]  [History | Changes N | Files | Report]  …
-///    📁 >_ ⚙  [● Auto 1:42 ▾]  Fetch  Pull  [Push]` - the selected tab's
+///    📁 >_ ⚙ [submodules] [hooks]  [● Auto 1:42 ▾]  Fetch  Pull  [Push]` - the selected tab's
 ///    repository toolbar; only when that tab has a repository open
 ///    ([controller] non-null).
 ///
@@ -210,6 +212,33 @@ class AppTopBar extends StatelessWidget {
               child: Icon(Icons.settings_outlined, size: 16, color: b.muted),
             ),
             const SizedBox(width: 4),
+            _HoverBox(
+              tooltip: translate('submodules'),
+              onTap: () => showSubmodulesDialog(
+                context,
+                repo: repoPath!,
+                onOpen: onOpenWorktree,
+                onChanged: controller.refresh,
+              ),
+              padding: const EdgeInsets.all(6),
+              child: Icon(
+                Icons.account_tree_outlined,
+                size: 16,
+                color: b.muted,
+              ),
+            ),
+            const SizedBox(width: 4),
+            _HoverBox(
+              tooltip: translate('hooks'),
+              onTap: () => showHooksDialog(
+                context,
+                repo: repoPath!,
+                onChanged: controller.refresh,
+              ),
+              padding: const EdgeInsets.all(6),
+              child: Icon(Icons.phishing, size: 16, color: b.muted),
+            ),
+            const SizedBox(width: 4),
           ],
           if (repoPath != null || onOpenTerminal != null)
             Container(
@@ -393,7 +422,10 @@ class _RemoteActions extends StatelessWidget {
                         context,
                         controller.repoPath,
                         branch,
-                        (remote) => controller.push(remote: remote),
+                        (remote, skipHooks) => controller.push(
+                          remote: remote,
+                          skipHooks: skipHooks,
+                        ),
                       ),
                     ),
             child: label(translate(isNew ? 'publish' : 'push'), controller.isPushing, b.bg),

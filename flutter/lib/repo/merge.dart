@@ -6,6 +6,7 @@ import '../l10n/app_locale.dart';
 import '../logs/action_log.dart';
 import '../theme/app_theme.dart';
 import 'git_ffi.dart';
+import 'hooks/hook_failure.dart';
 import 'models.dart';
 
 /// How a branch is brought into the current one.
@@ -94,13 +95,16 @@ class MergeActions {
     String repo,
     String source,
     String mode,
-    String message,
-  ) async {
+    String message, {
+    bool skipHooks = false,
+  }) async {
     final ffi = GitFfi.instanceOrNull;
     if (ffi == null) throw StateError(_missing());
     try {
       final json =
-          await Isolate.run(() => ffi.merge(repo, source, mode, message));
+          await Isolate.run(
+        () => ffi.merge(repo, source, mode, message, skipHooks: skipHooks),
+      );
       final outcome = (
         result: json['result'] as String,
         conflicts: (json['conflicts'] as List).cast<String>(),
@@ -259,7 +263,7 @@ class _MergeDialogState extends State<_MergeDialog> {
     }
   }
 
-  Future<void> _run() async {
+  Future<void> _run({bool skipHooks = false}) async {
     setState(() {
       _busy = true;
       _error = null;
@@ -275,14 +279,18 @@ class _MergeDialogState extends State<_MergeDialog> {
               widget.source,
               mode,
               _message.text.trim(),
+              skipHooks: skipHooks,
             );
       if (mounted) Navigator.of(context).pop(outcome);
     } on GitFfiException catch (e) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _error = e.message;
-        });
+      if (!mounted) return;
+      final hook = e.hook;
+      setState(() {
+        _busy = false;
+        if (hook == null) _error = e.message;
+      });
+      if (hook != null && await showHookFailure(context, hook) && mounted) {
+        await _run(skipHooks: true);
       }
     }
   }

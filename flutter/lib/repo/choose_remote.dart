@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../l10n/app_locale.dart';
 import 'git_actions.dart';
+import 'hooks/hook_failure.dart';
 import 'models.dart';
 
 /// The remote to push to: the only one, or the one the user picks. Null
@@ -47,14 +48,17 @@ Future<String?> chooseRemote(BuildContext context, String repo) async {
 }
 
 /// Pushes [branch] with [push], first asking for a remote when it's new
-/// and has to be published. Null when cancelled.
+/// and has to be published. Null when cancelled, or when a hook refused it.
 Future<GitActionResult?> pushBranch(
   BuildContext context,
   String repo,
   BranchEntry? branch,
-  Future<GitActionResult> Function(String? remote) push,
+  Future<GitActionResult> Function(String? remote, bool skipHooks) push,
 ) async {
-  if (branch == null || branch.hasUpstream) return push(null);
-  final remote = await chooseRemote(context, repo);
-  return remote == null ? null : push(remote);
+  String? remote;
+  if (branch != null && !branch.hasUpstream) {
+    remote = await chooseRemote(context, repo);
+    if (remote == null || !context.mounted) return null;
+  }
+  return runWithHooks(context, (skipHooks) => push(remote, skipHooks));
 }

@@ -37,6 +37,8 @@ GitHub Desktop, GitKraken or TortoiseGit, give Branchi a try.
   - [Stashes](#stashes)
   - [Branches](#branches)
   - [Worktrees](#worktrees)
+  - [Submodules](#submodules)
+  - [Git hooks](#git-hooks)
   - [Pull, push and auto-pull](#pull-push-and-auto-pull)
   - [Tabs for many repositories](#tabs-for-many-repositories)
   - [Update all repositories in a folder](#update-all-repositories-in-a-folder)
@@ -89,6 +91,9 @@ That is what Branchi is being built for.
 - Stashes: save all or only the ticked files, preview, apply, pop, drop, or
   start a branch from one
 - Worktrees: work on several branches at once, each in its own folder and tab
+- Submodules: clone, update, add, edit and remove them
+- Git hooks: add, edit and turn them off; Branchi runs them when you commit,
+  merge and push
 - Fetch, pull (fast-forward) and push, publish new branches, plus remote management
 - HTTP, HTTPS or SOCKS5 proxy (e.g. `ssh -D`) for git, for all repositories or per repository
 - Auto-pull branch watcher that keeps the current branch up to date
@@ -217,6 +222,27 @@ checked out. The branch button in the top bar lists them, with how many
 files are changed in each; click one to open it in its own tab, or choose
 **New worktree…**. The `⋯` menu opens one in the terminal or file manager,
 locks it or removes it.
+
+### Submodules
+The submodules button in the top bar lists the submodules, with those that
+aren't cloned yet, are at another commit or have changes. **Update all**
+clones what is missing, nested submodules too, and checks out the commit the
+repository wants. You can also add one, change its address or branch, open it
+in its own tab, or remove it. Adding and removing are staged for you to
+commit. Before anything that exists only in the submodule is deleted, Branchi
+says what would be lost.
+
+### Git hooks
+The hooks button in the top bar lists the hooks in the folder git uses,
+`core.hooksPath` (e.g. with Husky) or `.git/hooks`, to add, edit, turn off or
+delete them. Turning one off renames it to `<name>.disabled`.
+
+Branchi runs `pre-commit`, `prepare-commit-msg`, `commit-msg` and
+`post-commit` when you commit or amend, `pre-merge-commit` for a merge commit,
+and `pre-push` when you push a branch or tag. If a hook refuses, you see what
+it printed and can fix it or go on without hooks. Other hooks run only with
+`git` in a terminal. On Windows, running hooks needs
+[Git for Windows](https://gitforwindows.org).
 
 ### Pull, push and auto-pull
 Fetch, pull and push from the top bar. Pushing a new branch publishes it: it

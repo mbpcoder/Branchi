@@ -55,11 +55,16 @@ class TagActions {
         (ffi) => ffi.createTag(repo, name, commitId, message),
       );
 
-  static Future<GitActionResult> push(String repo, String name, String remote) =>
-      GitActions.run(
-        'push tag $name to $remote',
-        (ffi) => ffi.pushTag(repo, name, remote),
-      );
+  static Future<GitActionResult> push(
+    String repo,
+    String name,
+    String remote, {
+    bool skipHooks = false,
+  }) =>
+      GitActions.run('push tag $name to $remote', (ffi) {
+        ffi.pushTag(repo, name, remote, skipHooks: skipHooks);
+        return null;
+      });
 
   /// Deletes the tag here, or on [remote] when given.
   static Future<GitActionResult> delete(
