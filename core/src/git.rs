@@ -463,7 +463,7 @@ impl GitRepo {
         Ok(String::from_utf8_lossy(&patch.to_buf()?).into_owned())
     }
 
-    fn diff_to_file_entries(diff: &Diff) -> Result<Vec<DiffFileEntry>> {
+    pub(crate) fn diff_to_file_entries(diff: &Diff) -> Result<Vec<DiffFileEntry>> {
         use std::cell::RefCell;
         use std::collections::HashMap;
 
@@ -788,7 +788,7 @@ impl GitRepo {
     /// its removal when it was deleted. A folder (`path` ending in `/`) adds
     /// every file inside. Ignored files are added too. Returns the index
     /// paths that were touched.
-    fn add_to_index(&self, index: &mut git2::Index, path: &str) -> Result<Vec<String>> {
+    pub(crate) fn add_to_index(&self, index: &mut git2::Index, path: &str) -> Result<Vec<String>> {
         use std::io::ErrorKind;
 
         let workdir = self.repo.workdir().context("repository has no files")?;
@@ -898,6 +898,8 @@ impl GitRepo {
             .name()
             .context("branch reference has no name")?
             .to_string();
+        // Before any file changes: moving HEAD would fail afterwards.
+        self.ensure_not_in_other_worktree(name)?;
 
         let obj = self.repo.revparse_single(&refname)?;
         self.repo
@@ -1117,6 +1119,7 @@ impl GitRepo {
     /// branch, the working tree) to match. Fails rather than merging if the
     /// branch has diverged from its upstream.
     pub fn update_branch(&self, name: &str) -> Result<()> {
+        self.ensure_not_in_other_worktree(name)?;
         let upstream_name = {
             let branch = self
                 .repo

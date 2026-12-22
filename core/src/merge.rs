@@ -104,13 +104,13 @@ impl GitRepo {
             .with_context(|| format!("branch not found: {name}"))
     }
 
-    fn has_uncommitted_changes(&self) -> Result<bool> {
+    pub(crate) fn has_uncommitted_changes(&self) -> Result<bool> {
         let mut options = git2::StatusOptions::new();
         options.include_untracked(false).include_ignored(false);
         Ok(!self.repo.statuses(Some(&mut options))?.is_empty())
     }
 
-    fn current_branch_name(&self) -> Option<String> {
+    pub(crate) fn current_branch_name(&self) -> Option<String> {
         self.repo
             .head()
             .ok()
@@ -552,7 +552,7 @@ impl GitRepo {
         None
     }
 
-    fn conflicted_paths(&self) -> Result<Vec<String>> {
+    pub(crate) fn conflicted_paths(&self) -> Result<Vec<String>> {
         let index = self.repo.index()?;
         let mut paths: Vec<String> = index
             .conflicts()?
