@@ -14,6 +14,7 @@ import 'git_actions.dart';
 import 'git_ffi.dart';
 import 'merge.dart';
 import 'changes/commit_selection.dart';
+import 'changes/discard_dialog.dart';
 import 'models.dart';
 import 'panel_layout_store.dart';
 import 'repo_controller.dart';
@@ -435,6 +436,17 @@ class RepositoryViewState extends State<RepositoryView> {
     return result.isSuccess;
   }
 
+  /// Discards the unstaged changes of [entries] in one go, after asking.
+  Future<void> _discardFiles(List<StatusEntry> entries) async {
+    final paths = await showDiscardDialog(context, entries);
+    if (paths == null || !mounted) return;
+    final result = await GitActions.discardFiles(widget.path, paths);
+    if (!mounted) return;
+    if (!result.isSuccess) _showError(result.error!);
+    // Also after a failure, which may have discarded some of them.
+    await _loadStatus();
+  }
+
   /// Continues (or with [skip], skips a commit of) a stopped rebase.
   Future<bool> _continueRebase(String? message, {bool skip = false}) async {
     try {
@@ -624,6 +636,7 @@ class RepositoryViewState extends State<RepositoryView> {
         onStage: _stage,
         onUnstage: _unstage,
         onRevert: _revertFile,
+        onDiscard: _discardFiles,
         onCommit: _commit,
         onCommitAndPush: _commitAndPush,
         onOpenFile: (entry) => _openFileInEditor(entry.path),

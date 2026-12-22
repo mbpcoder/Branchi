@@ -1182,18 +1182,31 @@ impl GitRepo {
         Ok(())
     }
 
-    /// Discards working-tree changes to `path`, restoring it to the version
-    /// in the index (equivalent to `git checkout -- <path>`). If `path` is
-    /// untracked (not in the index), this removes the file instead.
+    /// Discards working-tree changes to `path`; see [`Self::discard_files`].
     pub fn revert_file(&self, path: impl AsRef<Path>) -> Result<()> {
-        let path = path.as_ref();
+        self.discard_files(&[path])
+    }
+
+    /// Discards working-tree changes to `paths`, restoring them to the
+    /// version in the index (equivalent to `git checkout -- <paths>`).
+    /// Untracked files among them are removed instead. Staged changes and
+    /// files that aren't listed are left alone.
+    pub fn discard_files(&self, paths: &[impl AsRef<Path>]) -> Result<()> {
+        // Without any path, git would check out everything.
+        if paths.is_empty() {
+            return Ok(());
+        }
         let mut builder = git2::build::CheckoutBuilder::new();
         builder.force();
-        builder.path(path);
         builder.remove_untracked(true);
+        // Take names like `[id].tsx` or `*.txt` literally.
+        builder.disable_pathspec_match(true);
+        for path in paths {
+            builder.path(path.as_ref());
+        }
         self.repo
             .checkout_index(None, Some(&mut builder))
-            .with_context(|| format!("failed to revert file: {}", path.display()))?;
+            .context("failed to discard changes")?;
         Ok(())
     }
 
@@ -2955,6 +2968,72 @@ mod tests {
 
         assert!(repo.status().unwrap().is_empty());
         assert_eq!(fs::read_to_string(dir.path().join("a.txt")).unwrap(), "one");
+    }
+
+    #[test]
+    fn discard_files_only_touches_the_listed_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        let read = |name: &str| fs::read_to_string(dir.path().join(name)).unwrap();
+
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        for name in ["src/a.txt", "src/gone.txt", "[ab].txt", "a.txt", "half.txt"] {
+            write_file(dir.path(), name, "one");
+            repo.stage(name).unwrap();
+        }
+        write_file(dir.path(), ".gitignore", ".env\n");
+        repo.stage(".gitignore").unwrap();
+        repo.commit("init", "Test User", "test@example.com")
+            .unwrap();
+
+        write_file(dir.path(), "half.txt", "staged");
+        repo.stage("half.txt").unwrap();
+        for name in ["src/a.txt", "[ab].txt", "a.txt", "half.txt"] {
+            write_file(dir.path(), name, "two");
+        }
+        fs::remove_file(dir.path().join("src/gone.txt")).unwrap();
+        write_file(dir.path(), "src/new.txt", "new");
+        write_file(dir.path(), "src/keep.txt", "keep");
+        write_file(dir.path(), ".env", "secret");
+
+        repo.discard_files(&[] as &[&str]).unwrap();
+        assert_eq!(read("src/a.txt"), "two");
+
+        repo.discard_files(&[
+            "src/a.txt",
+            "src/gone.txt",
+            "src/new.txt",
+            "[ab].txt",
+            "half.txt",
+        ])
+        .unwrap();
+
+        assert_eq!(read("src/a.txt"), "one");
+        assert_eq!(read("src/gone.txt"), "one");
+        assert_eq!(read("[ab].txt"), "one");
+        // Back to what was staged, which stays staged.
+        assert_eq!(read("half.txt"), "staged");
+        assert!(!dir.path().join("src/new.txt").exists());
+        // Not listed.
+        assert_eq!(read("a.txt"), "two");
+        assert_eq!(read("src/keep.txt"), "keep");
+        assert_eq!(read(".env"), "secret");
+
+        let mut left: Vec<_> = repo
+            .status()
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.path, e.staged, e.unstaged))
+            .collect();
+        left.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            left,
+            [
+                ("a.txt".into(), None, Some(FileStatus::Modified)),
+                ("half.txt".into(), Some(FileStatus::Modified), None),
+                ("src/keep.txt".into(), None, Some(FileStatus::New)),
+            ]
+        );
     }
 
     #[test]

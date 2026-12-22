@@ -374,6 +374,10 @@ class GitFfi {
             lib.lookupFunction<_RevertFileNative, _RevertFileDart>(
           'branchi_revert_file',
         ),
+        _discardFiles =
+            lib.lookupFunction<_RevertFileNative, _RevertFileDart>(
+          'branchi_discard_files',
+        ),
         _workingDiff =
             lib.lookupFunction<_WorkingDiffNative, _WorkingDiffDart>(
           'branchi_working_diff',
@@ -493,6 +497,7 @@ class GitFfi {
   final _StageDart _stage;
   final _UnstageDart _unstage;
   final _RevertFileDart _revertFile;
+  final _RevertFileDart _discardFiles;
   final _WorkingDiffDart _workingDiff;
   final _CommitDart _commit;
   final _PushDart _push;
@@ -925,6 +930,13 @@ class GitFfi {
       malloc.free(filePathPtr);
     }
   }
+
+  /// Discards working-tree changes to several files; [pathsJson] is a JSON
+  /// array. Returns null on success, or an error message on failure.
+  String? discardFiles(String path, String pathsJson) => _withStrings(
+        [path, pathsJson],
+        (p) => _consumeError(_discardFiles(p[0], p[1])),
+      );
 
   /// Unified-diff patch of the uncommitted changes to [filePath]: the index
   /// against HEAD when [staged], else the working tree against the index.

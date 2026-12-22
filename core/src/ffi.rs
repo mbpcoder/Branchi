@@ -448,6 +448,25 @@ pub unsafe extern "C" fn branchi_revert_file(
     result_to_c_string(result)
 }
 
+/// Discards working-tree changes to several files at once. `paths` is a
+/// JSON array; see [`GitRepo::discard_files`].
+///
+/// # Safety
+/// `path` and `paths` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_discard_files(
+    path: *const c_char,
+    paths: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let paths = c_str_to_string(paths);
+    let result = serde_json::from_str::<Vec<String>>(&paths)
+        .map_err(anyhow::Error::from)
+        .and_then(|paths| GitRepo::open(&path)?.discard_files(&paths));
+    result_to_c_string(result)
+}
+
 /// Commits the current index in the repository at `path` with `message`,
 /// using the repository's configured `user.name`/`user.email` as both
 /// author and committer. Returns the new commit's id as a JSON string:

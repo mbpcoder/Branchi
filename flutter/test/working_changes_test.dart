@@ -1,6 +1,9 @@
 import 'package:branchi/repo/changes/commit_selection.dart';
+import 'package:branchi/repo/changes/discard_dialog.dart';
+import 'package:branchi/repo/merge.dart';
 import 'package:branchi/repo/models.dart';
 import 'package:branchi/repo/working_changes_panel.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -76,6 +79,7 @@ void main() {
               onStage: (_) {},
               onUnstage: (_) {},
               onRevert: (_) {},
+              onDiscard: (_) async {},
               onCommit: (_, paths) async {
                 committed.add(paths!);
                 return true;
@@ -127,5 +131,121 @@ void main() {
     await tester.pump();
     expect(pushed.single.staged, ['half.php']);
     expect(pushed.single.worktree, ['app/b.php', 'vendor/x.php']);
+  });
+
+  group('discard', () {
+    const status = [
+      StatusEntry(path: 'app/a.php', staged: null, unstaged: _modified),
+      StatusEntry(
+          path: 'app/new.php', staged: null, unstaged: FileChangeStatus.new_),
+      StatusEntry(path: 'b.php', staged: null, unstaged: _modified),
+      StatusEntry(path: 'staged.php', staged: _modified, unstaged: null),
+    ];
+
+    Future<List<List<String>?>> pump(
+      WidgetTester tester, {
+      MergeState? mergeState,
+    }) async {
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final results = <List<String>?>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => WorkingChangesDetail(
+                status: status,
+                isLoading: false,
+                error: null,
+                canPush: true,
+                onStage: (_) {},
+                onUnstage: (_) {},
+                onRevert: (_) {},
+                onDiscard: (entries) async =>
+                    results.add(await showDiscardDialog(context, entries)),
+                onCommit: (_, _) async => true,
+                onCommitAndPush: (_, _) async => true,
+                onOpenFile: (_) {},
+                onRefresh: () {},
+                selection: CommitSelection(),
+                asTree: true,
+                onAsTreeChanged: (_) {},
+                showIgnored: false,
+                onShowIgnoredChanged: (_) {},
+                ignored: const [],
+                loadIgnoredFolder: (_) async => const [],
+                mergeState: mergeState,
+              ),
+            ),
+          ),
+        ),
+      );
+      return results;
+    }
+
+    testWidgets('all keeps new files unless ticked', (tester) async {
+      final results = await pump(tester);
+      await tester.tap(find.text('Discard all'));
+      await tester.pumpAndSettle();
+      expect(find.text('Changed files to restore: 2'), findsOneWidget);
+      await tester.tap(find.text('Discard'));
+      await tester.pumpAndSettle();
+      expect(results.last, unorderedEquals(['app/a.php', 'b.php']));
+
+      await tester.tap(find.text('Discard all'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Also delete new files (1)'));
+      await tester.pump();
+      await tester.tap(find.text('Discard'));
+      await tester.pumpAndSettle();
+      expect(results.last,
+          unorderedEquals(['app/a.php', 'app/new.php', 'b.php']));
+
+      await tester.tap(find.text('Discard all'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(results.last, isNull);
+    });
+
+    testWidgets('a folder, from its menu', (tester) async {
+      final results = await pump(tester);
+      await tester.tap(find.text('app'), buttons: kSecondaryButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Discard changes in folder'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Discard'));
+      await tester.pumpAndSettle();
+      expect(results.single, ['app/a.php']);
+    });
+
+    testWidgets('the ticked files, from the menu of one', (tester) async {
+      final results = await pump(tester);
+      for (final path in ['app/a.php', 'b.php']) {
+        await tester.tap(find.byWidgetPredicate(
+            (w) => w is Checkbox && w.semanticLabel == path));
+      }
+      await tester.pump();
+      await tester.tap(find.text('b.php').first, buttons: kSecondaryButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Discard 2 selected files'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Discard'));
+      await tester.pumpAndSettle();
+      expect(results.single, unorderedEquals(['app/a.php', 'b.php']));
+    });
+
+    testWidgets('is off while a merge waits', (tester) async {
+      final results = await pump(
+        tester,
+        mergeState: MergeState.fromJson(
+            const {'kind': 'merge', 'message': 'Merge', 'conflicts': []}),
+      );
+      await tester.tap(find.text('Discard all'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(results, isEmpty);
+    });
   });
 }
