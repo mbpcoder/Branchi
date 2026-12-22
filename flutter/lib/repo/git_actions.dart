@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -366,6 +367,17 @@ class GitActions {
         .toList();
   }
 
+  /// Files left out by `.gitignore`: all of them, a fully ignored folder
+  /// being one entry ending in `/`, or with [folder] what is directly
+  /// inside that one.
+  static Future<List<String>> ignored(String path, [String folder = '']) async {
+    final ffi = GitFfi.instanceOrNull;
+    if (ffi == null) throw StateError(_missingLibraryErrorWithPaths());
+
+    final raw = await Isolate.run(() => ffi.ignored(path, folder));
+    return raw.cast<String>();
+  }
+
   /// Stages [filePath] (equivalent to `git add <filePath>`).
   static Future<GitActionResult> stage(String path, String filePath) async {
     final ffi = GitFfi.instanceOrNull;
@@ -417,9 +429,13 @@ class GitActions {
         : GitActionResult.failure(error);
   }
 
-  /// Commits the current index with [message], using the repository's
-  /// configured `user.name`/`user.email`.
-  static Future<GitActionResult> commit(String path, String message) async {
+  /// Commits [paths], or without them the current index, with [message],
+  /// using the repository's configured `user.name`/`user.email`.
+  static Future<GitActionResult> commit(
+    String path,
+    String message, {
+    CommitPaths? paths,
+  }) async {
     final ffi = GitFfi.instanceOrNull;
     if (ffi == null) return const GitActionResult.failure(_missingLibraryError);
 
@@ -428,7 +444,11 @@ class GitActions {
     try {
       stats = await Isolate.run(() {
         final before = _tryResolve(ffi, path, 'HEAD');
-        ffi.commit(path, message);
+        if (paths == null) {
+          ffi.commit(path, message);
+        } else {
+          ffi.commitSelected(path, message, jsonEncode(paths));
+        }
         return _tryStats(ffi, path, before, 'HEAD', withCommits: false);
       });
     } on GitFfiException catch (e) {

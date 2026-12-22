@@ -407,6 +407,9 @@ class GitFfi {
             _GlobalConfigGetDart>('branchi_global_config_get'),
         _globalConfigSet = lib.lookupFunction<_GlobalConfigSetNative,
             _GlobalConfigSetDart>('branchi_global_config_set'),
+        _commitSelected =
+            lib.lookupFunction<_Str3, _Str3>('branchi_commit_selected'),
+        _ignored = lib.lookupFunction<_Str2, _Str2>('branchi_ignored'),
         _globalProxyGet = lib.lookupFunction<_GlobalConfigGetNative,
             _GlobalConfigGetDart>('branchi_global_proxy_get'),
         _globalProxySet =
@@ -501,6 +504,8 @@ class GitFfi {
   final _RemoveRemoteDart _removeRemote;
   final _GlobalConfigGetDart _globalConfigGet;
   final _GlobalConfigSetDart _globalConfigSet;
+  final _Str3 _commitSelected;
+  final _Str2 _ignored;
   final _GlobalConfigGetDart _globalProxyGet;
   final _Str1 _globalProxySet;
   final _Str1 _repoProxyGet;
@@ -948,6 +953,20 @@ class GitFfi {
       malloc.free(messagePtr);
     }
   }
+
+  /// Commits only some files; [pathsJson] is an encoded `CommitPaths`.
+  /// Returns the new commit id. Throws a [GitFfiException] on failure.
+  String commitSelected(String path, String message, String pathsJson) =>
+      _withStrings(
+        [path, message, pathsJson],
+        (p) => _consumeJsonString(_commitSelected(p[0], p[1], p[2])),
+      );
+
+  /// Ignored files: all of them (whole folders as one entry ending in `/`)
+  /// when [folder] is empty, else what is directly inside [folder]. Throws
+  /// a [GitFfiException] on failure.
+  List<dynamic> ignored(String path, String folder) =>
+      _withStrings([path, folder], (p) => _consumeJsonList(_ignored(p[0], p[1])));
 
   /// Pushes local branch [name] to its upstream remote. Returns null on
   /// success, or an error message on failure.

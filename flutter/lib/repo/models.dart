@@ -198,6 +198,22 @@ class StatusEntry {
   bool get isStaged => staged != null;
 }
 
+/// The files to commit, out of everything that changed.
+class CommitPaths {
+  const CommitPaths({required this.staged, required this.worktree});
+
+  /// Committed as staged.
+  final List<String> staged;
+
+  /// Committed as they are on disk; whole folders end in `/`.
+  final List<String> worktree;
+
+  bool get isEmpty => staged.isEmpty && worktree.isEmpty;
+  int get length => staged.length + worktree.length;
+
+  Map<String, dynamic> toJson() => {'staged': staged, 'worktree': worktree};
+}
+
 class DiffFileEntry {
   const DiffFileEntry({
     required this.path,

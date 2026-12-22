@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 
 import '../l10n/app_locale.dart';
 import '../theme/app_theme.dart';
+import 'changes/commit_selection.dart';
 import 'changes/unified_diff_view.dart';
 import 'merge.dart';
 import 'models.dart';
+import 'path_tree.dart';
 
 /// Status bar shown at the top of the commit-log column: summarizes the
 /// working tree's uncommitted changes and, when tapped, switches the third
@@ -82,6 +84,13 @@ class WorkingChangesDetail extends StatefulWidget {
     required this.onOpenFile,
     required this.onRefresh,
     this.branchName,
+    required this.selection,
+    required this.asTree,
+    required this.onAsTreeChanged,
+    required this.showIgnored,
+    required this.onShowIgnoredChanged,
+    required this.ignored,
+    required this.loadIgnoredFolder,
     this.loadDiff,
     this.mergeState,
     this.onResolveConflict,
@@ -96,8 +105,26 @@ class WorkingChangesDetail extends StatefulWidget {
   final FutureOr<void> Function(StatusEntry entry) onStage;
   final FutureOr<void> Function(StatusEntry entry) onUnstage;
   final FutureOr<void> Function(StatusEntry entry) onRevert;
-  final Future<bool> Function(String message) onCommit;
-  final Future<bool> Function(String message) onCommitAndPush;
+
+  /// Commits the given files, or everything staged when `paths` is null (to
+  /// finish a merge or rebase).
+  final Future<bool> Function(String message, CommitPaths? paths) onCommit;
+  final Future<bool> Function(String message, CommitPaths? paths)
+      onCommitAndPush;
+
+  /// The files ticked for the next commit; changed in place.
+  final CommitSelection selection;
+
+  /// Whether the files are grouped by directory.
+  final bool asTree;
+  final ValueChanged<bool> onAsTreeChanged;
+
+  /// Whether [ignored] files are listed too. Folders in it end in `/`;
+  /// [loadIgnoredFolder] lists what is directly inside one.
+  final bool showIgnored;
+  final ValueChanged<bool> onShowIgnoredChanged;
+  final List<String> ignored;
+  final Future<List<String>> Function(String folder) loadIgnoredFolder;
   final ValueChanged<StatusEntry> onOpenFile;
   final VoidCallback onRefresh;
 
@@ -123,7 +150,9 @@ class WorkingChangesDetail extends StatefulWidget {
 
 /// Identifies a row in the file list: the same path can appear in both the
 /// staged and the unstaged section.
-typedef _Selection = ({String path, bool staged});
+typedef _Selection = ({String path, _Section section});
+
+enum _Section { staged, unstaged, ignored }
 
 class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
   final _summaryController = TextEditingController();
@@ -132,6 +161,19 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
   bool _isBulkUpdating = false;
 
   _Selection? _selected;
+
+  /// Folders collapsed in the tree, as `section:path`.
+  final Set<String> _collapsed = {};
+
+  /// What is inside the expanded ignored folders; null while loading.
+  final Map<String, List<String>?> _ignoredFolders = {};
+
+  /// Finishing a merge or rebase commits everything staged, so there is
+  /// nothing to tick then.
+  bool get _canPick => widget.mergeState == null;
+
+  CommitPaths? get _commitPaths =>
+      _canPick ? widget.selection.paths(widget.status) : null;
 
   // Diff of the selected row.
   int _diffRequest = 0;
@@ -176,6 +218,11 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
   void didUpdateWidget(covariant WorkingChangesDetail oldWidget) {
     super.didUpdateWidget(oldWidget);
     _fillMergeMessage();
+    if (!widget.showIgnored) {
+      _ignoredFolders.clear();
+    } else if (!identical(oldWidget.ignored, widget.ignored)) {
+      _reloadIgnoredFolders();
+    }
     if (!identical(oldWidget.status, widget.status) ||
         oldWidget.loadDiff != widget.loadDiff) {
       _syncSelection(force: true);
@@ -191,11 +238,55 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
 
   StatusEntry? _entryFor(_Selection? sel) {
     if (sel == null) return null;
+    if (sel.section == _Section.ignored) {
+      final listed = widget.ignored.contains(sel.path) ||
+          _ignoredFolders.values.any((c) => c?.contains(sel.path) ?? false);
+      return listed ? _ignoredEntry(sel.path) : null;
+    }
     for (final e in widget.status) {
       if (e.path != sel.path) continue;
-      if (sel.staged ? e.staged != null : e.unstaged != null) return e;
+      if (_statusIn(e, sel.section) != null) return e;
     }
     return null;
+  }
+
+  static FileChangeStatus? _statusIn(StatusEntry entry, _Section section) =>
+      section == _Section.staged ? entry.staged : entry.unstaged;
+
+  /// Ignored files have no status of their own; they'd be added.
+  static StatusEntry _ignoredEntry(String path) =>
+      StatusEntry(path: path, staged: null, unstaged: FileChangeStatus.new_);
+
+  /// Loads what is inside an ignored [folder], which expands it.
+  Future<void> _loadIgnoredFolder(String folder) async {
+    try {
+      final children = await widget.loadIgnoredFolder(folder);
+      // Collapsed again meanwhile.
+      if (!mounted || !_ignoredFolders.containsKey(folder)) return;
+      setState(() {
+        _ignoredFolders[folder] = children;
+        widget.selection.syncIgnored(folder, children);
+      });
+    } catch (_) {
+      // Deleted, or not readable.
+      if (!mounted) return;
+      setState(() => _ignoredFolders.remove(folder));
+    }
+  }
+
+  void _reloadIgnoredFolders() {
+    for (final folder in _ignoredFolders.keys.toList()) {
+      unawaited(_loadIgnoredFolder(folder));
+    }
+  }
+
+  void _toggleIgnoredFolder(String folder) {
+    if (_ignoredFolders.containsKey(folder)) {
+      setState(() => _ignoredFolders.remove(folder));
+      return;
+    }
+    setState(() => _ignoredFolders[folder] = null);
+    unawaited(_loadIgnoredFolder(folder));
   }
 
   /// Keeps [_selected] pointing at an existing row: if the selected file
@@ -206,13 +297,18 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
     _Selection? next;
     if (_entryFor(previous) != null) {
       next = previous;
-    } else if (previous != null &&
-        _entryFor((path: previous.path, staged: !previous.staged)) != null) {
-      next = (path: previous.path, staged: !previous.staged);
-    } else if (_staged.isNotEmpty) {
-      next = (path: _staged.first.path, staged: true);
-    } else if (_unstaged.isNotEmpty) {
-      next = (path: _unstaged.first.path, staged: false);
+    } else {
+      final candidates = <_Selection>[
+        if (previous != null) ...[
+          (path: previous.path, section: _Section.staged),
+          (path: previous.path, section: _Section.unstaged),
+        ],
+        if (_staged.isNotEmpty)
+          (path: _staged.first.path, section: _Section.staged),
+        if (_unstaged.isNotEmpty)
+          (path: _unstaged.first.path, section: _Section.unstaged),
+      ];
+      next = candidates.where((c) => _entryFor(c) != null).firstOrNull;
     }
     if (force || next != previous) {
       if (next != previous) _diff = null;
@@ -242,7 +338,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
     }
     _isDiffLoading = true;
     _diffError = null;
-    final staged = _selected!.staged;
+    final staged = _selected!.section == _Section.staged;
     () async {
       try {
         final patch = await load(entry, staged: staged);
@@ -273,8 +369,10 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
       _summaryController.text.trim().isNotEmpty &&
       _conflicts.isEmpty &&
       // A merge can be finished even when it changed nothing.
-      (widget.status.any((e) => e.isStaged) ||
-          (widget.mergeState != null && !widget.mergeState!.isSquash));
+      (_canPick
+          ? !_commitPaths!.isEmpty
+          : widget.status.any((e) => e.isStaged) ||
+              !widget.mergeState!.isSquash);
 
   /// Text of the Commit button while a merge, squash or rebase waits.
   String _finishLabel(MergeState merge) => translate(merge.isRebase
@@ -287,9 +385,10 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
     if (!_canCommit) return;
     setState(() => _isCommitting = true);
     final message = _message;
+    final paths = _commitPaths;
     final ok = push
-        ? await widget.onCommitAndPush(message)
-        : await widget.onCommit(message);
+        ? await widget.onCommitAndPush(message, paths)
+        : await widget.onCommit(message, paths);
     if (!mounted) return;
     setState(() => _isCommitting = false);
     if (ok) {
@@ -318,8 +417,9 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
   Future<void> _showRowMenu(
     Offset position,
     StatusEntry entry,
-    bool staged,
+    _Section section,
   ) async {
+    final staged = section == _Section.staged;
     final overlay =
         Overlay.of(context).context.findRenderObject()! as RenderBox;
     final action = await showMenu<String>(
@@ -337,7 +437,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
         else
           PopupMenuItem(
               value: 'stage', child: Text(translate('changes_stage_file'))),
-        if (entry.unstaged != null)
+        if (entry.unstaged != null && section != _Section.ignored)
           PopupMenuItem(
               value: 'revert', child: Text(translate('changes_discard'))),
       ],
@@ -373,6 +473,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  _buildToolbar(context),
                   Expanded(child: _buildFileList(context)),
                   _buildCommitForm(context),
                 ],
@@ -409,7 +510,9 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
         ),
       );
     }
-    if (widget.status.isEmpty && widget.mergeState == null) {
+    if (widget.status.isEmpty &&
+        widget.mergeState == null &&
+        !widget.showIgnored) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -451,7 +554,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
               _ConflictRow(
                 path: path,
                 selected: _selected?.path == path,
-                onTap: () => _select((path: path, staged: false)),
+                onTap: () => _select((path: path, section: _Section.unstaged)),
                 onResolve: busy || widget.onResolveConflict == null
                     ? null
                     : (side) => widget.onResolveConflict!(path, side),
@@ -475,9 +578,9 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
           onAction: busy || staged.isEmpty
               ? null
               : () => _bulk(staged, widget.onUnstage),
-          onRefresh: widget.isLoading ? null : widget.onRefresh,
+          checkbox: _groupCheckbox(staged, _Section.staged),
         ),
-        for (final e in staged) _row(e, staged: true),
+        ..._rows(staged, _Section.staged),
         _SectionHeader(
           top: 22,
           label: '${translate('changes_unstaged')} · ${unstaged.length}',
@@ -485,33 +588,250 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
           onAction: busy || unstaged.isEmpty
               ? null
               : () => _bulk(unstaged, widget.onStage),
+          checkbox: _groupCheckbox(unstaged, _Section.unstaged),
         ),
-        for (final e in unstaged) _row(e, staged: false),
+        ..._rows(unstaged, _Section.unstaged),
+        if (widget.showIgnored) ...[
+          _SectionHeader(
+            top: 22,
+            label:
+                '${translate('changes_ignored')} · ${widget.ignored.length}',
+            action: '',
+            onAction: null,
+          ),
+          if (widget.asTree)
+            ..._ignoredTree(buildPathTree(widget.ignored, (f) => f), 0)
+          else
+            for (final path in widget.ignored) ..._ignoredRow(path, 0),
+        ],
       ],
     );
   }
 
-  Widget _row(StatusEntry entry, {required bool staged}) {
-    final sel = (path: entry.path, staged: staged);
+  /// The view switches above the file list.
+  Widget _buildToolbar(BuildContext context) {
+    final b = context.branchi;
+    return Container(
+      padding: const EdgeInsetsDirectional.fromSTEB(20, 6, 14, 6),
+      decoration: BoxDecoration(border: Border(bottom: b.hairline)),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              translate('changes_files'),
+              style: TextStyle(color: b.muted, fontSize: 12),
+            ),
+          ),
+          _IconAction(
+            icon: Icons.account_tree_outlined,
+            tooltip: translate(
+                widget.asTree ? 'changes_show_flat' : 'changes_show_tree'),
+            active: widget.asTree,
+            onTap: () => widget.onAsTreeChanged(!widget.asTree),
+          ),
+          const SizedBox(width: 4),
+          _IconAction(
+            icon: widget.showIgnored
+                ? Icons.visibility_outlined
+                : Icons.visibility_off_outlined,
+            tooltip: translate(widget.showIgnored
+                ? 'changes_hide_ignored'
+                : 'changes_show_ignored'),
+            active: widget.showIgnored,
+            onTap: () => widget.onShowIgnoredChanged(!widget.showIgnored),
+          ),
+          const SizedBox(width: 4),
+          _IconAction(
+            icon: Icons.refresh,
+            tooltip: translate('changes_refresh'),
+            onTap: widget.isLoading ? null : widget.onRefresh,
+          ),
+        ],
+      ),
+    );
+  }
+
+  bool _isTicked(String path, _Section section) => section == _Section.staged
+      ? widget.selection.isStagedTicked(path)
+      : widget.selection.isUnstagedTicked(path);
+
+  void _setTicked(Iterable<StatusEntry> entries, _Section section, bool on) {
+    setState(() {
+      for (final e in entries) {
+        section == _Section.staged
+            ? widget.selection.setStaged(e.path, on)
+            : widget.selection.setUnstaged(e.path, on);
+      }
+    });
+  }
+
+  /// Ticks or unticks all of [entries]; half-ticked when only some are.
+  Widget? _groupCheckbox(Iterable<StatusEntry> entries, _Section section) {
+    if (!_canPick || entries.isEmpty) return null;
+    final ticked = entries.where((e) => _isTicked(e.path, section)).length;
+    final all = ticked == entries.length;
+    return _Tick(
+      value: all ? true : (ticked == 0 ? false : null),
+      onChanged: _isCommitting
+          ? null
+          : () => _setTicked(entries, section, !all),
+    );
+  }
+
+  List<Widget> _rows(List<StatusEntry> entries, _Section section) =>
+      widget.asTree
+          ? _treeRows(buildPathTree(entries, (e) => e.path), section, 0)
+          : [for (final e in entries) _row(e, section)];
+
+  List<Widget> _treeRows(
+    PathNode<StatusEntry> node,
+    _Section section,
+    int depth,
+  ) =>
+      [
+        for (final dir in node.sortedDirs)
+          ..._dirRows(
+            dir,
+            section,
+            depth,
+            checkbox: _groupCheckbox(dir.allFiles.toList(), section),
+            children: () => _treeRows(dir, section, depth + 1),
+          ),
+        for (final e in node.sortedFiles) _row(e, section, depth: depth),
+      ];
+
+  List<Widget> _dirRows(
+    PathNode<Object?> dir,
+    _Section section,
+    int depth, {
+    required List<Widget> Function() children,
+    Widget? checkbox,
+  }) {
+    final key = '${section.name}:${dir.path}';
+    final expanded = !_collapsed.contains(key);
+    return [
+      _FolderRow(
+        key: ValueKey(key),
+        label: dir.name,
+        path: dir.path,
+        depth: depth,
+        expanded: expanded,
+        checkbox: checkbox,
+        reserveCheckbox: _canPick,
+        onTap: () => setState(() {
+          if (!_collapsed.remove(key)) _collapsed.add(key);
+        }),
+      ),
+      if (expanded) ...children(),
+    ];
+  }
+
+  Widget _row(StatusEntry entry, _Section section, {int depth = 0}) {
+    final sel = (path: entry.path, section: section);
     return _FileRow(
       key: ValueKey(sel),
       entry: entry,
-      status: staged ? entry.staged! : entry.unstaged!,
+      status: _statusIn(entry, section)!,
       selected: sel == _selected,
+      depth: depth,
+      showDirectory: !widget.asTree,
+      checkbox: _canPick
+          ? _Tick(
+              label: entry.path,
+              value: _isTicked(entry.path, section),
+              onChanged: _isCommitting
+                  ? null
+                  : () => _setTicked(
+                        [entry],
+                        section,
+                        !_isTicked(entry.path, section),
+                      ),
+            )
+          : null,
       onTap: () => _select(sel),
-      onSecondaryTap: (pos) => _showRowMenu(pos, entry, staged),
+      onSecondaryTap: (pos) => _showRowMenu(pos, entry, section),
     );
+  }
+
+  List<Widget> _ignoredTree(PathNode<String> node, int depth) => [
+        for (final dir in node.sortedDirs)
+          ..._dirRows(
+            dir,
+            _Section.ignored,
+            depth,
+            children: () => _ignoredTree(dir, depth + 1),
+          ),
+        for (final path in node.sortedFiles) ..._ignoredRow(path, depth),
+      ];
+
+  /// An ignored file, or folder with (when expanded) what is inside.
+  List<Widget> _ignoredRow(String path, int depth, {bool nested = false}) {
+    final state = widget.selection.ignoredState(path);
+    final checkbox = _canPick
+        ? _Tick(
+            label: path,
+            value: state,
+            // Included through its folder: untick that one instead.
+            onChanged: _isCommitting ||
+                    widget.selection.isInsideTickedIgnored(path)
+                ? null
+                : () => setState(
+                      () => widget.selection.setIgnored(path, state != true),
+                    ),
+          )
+        : null;
+    if (path.endsWith('/')) {
+      final expanded = _ignoredFolders.containsKey(path);
+      return [
+        _FolderRow(
+          key: ValueKey('ignored-folder:$path'),
+          label: nested || widget.asTree ? baseName(path) : trimSlash(path),
+          path: path,
+          depth: depth,
+          expanded: expanded,
+          checkbox: checkbox,
+          reserveCheckbox: _canPick,
+          onTap: () => _toggleIgnoredFolder(path),
+        ),
+        for (final child in _ignoredFolders[path] ?? const <String>[])
+          ..._ignoredRow(child, depth + 1, nested: true),
+      ];
+    }
+    final entry = _ignoredEntry(path);
+    final sel = (path: path, section: _Section.ignored);
+    return [
+      _FileRow(
+        key: ValueKey(sel),
+        entry: entry,
+        status: null,
+        selected: sel == _selected,
+        depth: depth,
+        showDirectory: !widget.asTree && !nested,
+        checkbox: checkbox,
+        onTap: () => _select(sel),
+        onSecondaryTap: (pos) => _showRowMenu(pos, entry, _Section.ignored),
+      ),
+    ];
+  }
+
+  /// "Commit 2 files to main".
+  String _commitLabel() {
+    final branch = widget.branchName ?? '';
+    // A ticked folder holds any number of files.
+    final count =
+        widget.selection.hasFolder ? 0 : _commitPaths?.length ?? 0;
+    if (branch.isEmpty) return translate('changes_commit');
+    return translate(switch (count) {
+      0 => 'changes_commit_to',
+      1 => 'changes_commit_one_to',
+      _ => 'changes_commit_files_to',
+    }).replaceAll('{count}', '$count').replaceAll('{branch}', branch);
   }
 
   Widget _buildCommitForm(BuildContext context) {
     final b = context.branchi;
-    final branch = widget.branchName;
     final merge = widget.mergeState;
-    final commitLabel = merge != null
-        ? _finishLabel(merge)
-        : branch == null || branch.isEmpty
-            ? translate('changes_commit')
-            : translate('changes_commit_to').replaceAll('{branch}', branch);
+    final commitLabel = merge != null ? _finishLabel(merge) : _commitLabel();
     final canCommit = _canCommit;
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
@@ -555,20 +875,16 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
                 ),
               ),
               const SizedBox(width: 8),
-              _MoreButton(
-                tooltip: translate('changes_more_options'),
-                items: [
-                  PopupMenuItem(
-                    value: 'push',
-                    enabled: canCommit &&
-                        widget.canPush &&
-                        !(merge?.isRebase ?? false),
-                    child: Text(translate('changes_commit_and_push')),
-                  ),
-                ],
-                onSelected: (value) {
-                  if (value == 'push') _commit(push: true);
-                },
+              SizedBox(
+                height: 36,
+                child: OutlinedButton(
+                  onPressed: canCommit &&
+                          widget.canPush &&
+                          !(merge?.isRebase ?? false)
+                      ? () => _commit(push: true)
+                      : null,
+                  child: Text(translate('changes_commit_and_push')),
+                ),
               ),
             ],
           ),
@@ -636,7 +952,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
                 tooltip: translate('changes_open_in_editor'),
                 onTap: () => widget.onOpenFile(entry),
               ),
-              if (!sel.staged) ...[
+              if (sel.section == _Section.unstaged) ...[
                 const SizedBox(width: 6),
                 _OutlinedSmallButton(
                   label: translate('changes_discard'),
@@ -646,9 +962,9 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
               ],
               const SizedBox(width: 6),
               _OutlinedSmallButton(
-                label: translate(
-                    sel.staged ? 'changes_unstage_file' : 'changes_stage_file'),
-                onTap: () => sel.staged
+                label: translate(sel.section == _Section.staged
+                    ? 'changes_unstage_file' : 'changes_stage_file'),
+                onTap: () => sel.section == _Section.staged
                     ? widget.onUnstage(entry)
                     : widget.onStage(entry),
               ),
@@ -913,14 +1229,14 @@ class _SectionHeader extends StatelessWidget {
     required this.label,
     required this.action,
     required this.onAction,
-    this.onRefresh,
+    this.checkbox,
   });
 
   final double top;
   final String label;
   final String action;
   final VoidCallback? onAction;
-  final VoidCallback? onRefresh;
+  final Widget? checkbox;
 
   @override
   Widget build(BuildContext context) {
@@ -929,6 +1245,7 @@ class _SectionHeader extends StatelessWidget {
       padding: EdgeInsetsDirectional.fromSTEB(20, top, 20, 8),
       child: Row(
         children: [
+          if (checkbox != null) ...[checkbox!, const SizedBox(width: 10)],
           Expanded(
             child: Text(
               label,
@@ -939,15 +1256,6 @@ class _SectionHeader extends StatelessWidget {
               ),
             ),
           ),
-          if (onRefresh != null) ...[
-            _IconAction(
-              icon: Icons.refresh,
-              size: 14,
-              tooltip: translate('changes_refresh'),
-              onTap: onRefresh!,
-            ),
-            const SizedBox(width: 8),
-          ],
           _TextAction(label: action, onTap: onAction),
         ],
       ),
@@ -999,13 +1307,15 @@ class _IconAction extends StatelessWidget {
     required this.icon,
     required this.tooltip,
     required this.onTap,
-    this.size = 16,
+    this.active = false,
   });
 
   final IconData icon;
   final String tooltip;
-  final VoidCallback onTap;
-  final double size;
+  final VoidCallback? onTap;
+
+  /// Shown in the accent color, for a switch that is on.
+  final bool active;
 
   @override
   Widget build(BuildContext context) {
@@ -1018,7 +1328,113 @@ class _IconAction extends StatelessWidget {
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.all(5),
-          child: Icon(icon, size: size, color: b.muted),
+          child: Icon(
+            icon,
+            size: 16,
+            color: onTap == null
+                ? b.off
+                : active
+                    ? b.accent
+                    : b.muted,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+const double _treeIndent = 16;
+
+/// The compact checkbox in front of files, folders and sections.
+class _Tick extends StatelessWidget {
+  const _Tick({required this.value, required this.onChanged, this.label});
+
+  /// Null when only part of a group is ticked.
+  final bool? value;
+  final VoidCallback? onChanged;
+  final String? label;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox.square(
+      dimension: 16,
+      child: Transform.scale(
+        scale: 0.85,
+        child: Checkbox(
+          value: value,
+          tristate: true,
+          semanticLabel: label,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          visualDensity: VisualDensity.compact,
+          onChanged: onChanged == null ? null : (_) => onChanged!(),
+        ),
+      ),
+    );
+  }
+}
+
+/// A folder that expands and collapses.
+class _FolderRow extends StatelessWidget {
+  const _FolderRow({
+    super.key,
+    required this.label,
+    required this.path,
+    required this.depth,
+    required this.expanded,
+    required this.checkbox,
+    required this.reserveCheckbox,
+    required this.onTap,
+  });
+
+  final String label;
+  final String path;
+  final int depth;
+  final bool expanded;
+  final Widget? checkbox;
+
+  /// Keeps the checkbox's space when there is none, so names line up.
+  final bool reserveCheckbox;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final b = context.branchi;
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onTap,
+        hoverColor: b.hover,
+        child: Tooltip(
+          message: path,
+          waitDuration: const Duration(milliseconds: 700),
+          child: Padding(
+            padding: EdgeInsetsDirectional.fromSTEB(
+                20 + depth * _treeIndent, 7, 20, 7),
+            child: Row(
+              children: [
+                if (reserveCheckbox) ...[
+                  checkbox ?? const SizedBox(width: 16),
+                  const SizedBox(width: 8),
+                ],
+                Icon(
+                  expanded ? Icons.expand_more : Icons.chevron_right,
+                  size: 16,
+                  color: b.muted,
+                ),
+                const SizedBox(width: 4),
+                Icon(Icons.folder_outlined, size: 14, color: b.muted),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: b.fg, fontSize: 13),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -1031,12 +1447,22 @@ class _FileRow extends StatefulWidget {
     required this.entry,
     required this.status,
     required this.selected,
+    required this.depth,
+    required this.showDirectory,
+    required this.checkbox,
     required this.onTap,
     required this.onSecondaryTap,
   });
 
   final StatusEntry entry;
-  final FileChangeStatus status;
+
+  /// Null for an ignored file.
+  final FileChangeStatus? status;
+
+  /// Nesting in the directory tree.
+  final int depth;
+  final bool showDirectory;
+  final Widget? checkbox;
   final bool selected;
   final VoidCallback onTap;
   final ValueChanged<Offset> onSecondaryTap;
@@ -1055,7 +1481,9 @@ class _FileRowState extends State<_FileRow> {
     final slash = path.lastIndexOf('/');
     final name = slash < 0 ? path : path.substring(slash + 1);
     final dir = slash < 0 ? '' : path.substring(0, slash);
-    final (letter, color) = statusLetter(b, widget.status);
+    final status = widget.status;
+    final (letter, color) =
+        status == null ? ('I', b.muted) : statusLetter(b, status);
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -1069,7 +1497,8 @@ class _FileRowState extends State<_FileRow> {
           message: path,
           waitDuration: const Duration(milliseconds: 700),
           child: Container(
-            padding: const EdgeInsetsDirectional.fromSTEB(18, 8, 20, 8),
+            padding: EdgeInsetsDirectional.fromSTEB(
+                18 + widget.depth * _treeIndent, 8, 20, 8),
             decoration: BoxDecoration(
               color: widget.selected || _hover ? b.hover : null,
               border: BorderDirectional(
@@ -1081,6 +1510,10 @@ class _FileRowState extends State<_FileRow> {
             ),
             child: Row(
               children: [
+                if (widget.checkbox != null) ...[
+                  widget.checkbox!,
+                  const SizedBox(width: 10),
+                ],
                 SizedBox(
                   width: 14,
                   child: Text(letter, style: b.mono(fontSize: 11, color: color)),
@@ -1094,7 +1527,7 @@ class _FileRowState extends State<_FileRow> {
                     style: TextStyle(color: b.fg, fontSize: 13),
                   ),
                 ),
-                if (dir.isNotEmpty) ...[
+                if (widget.showDirectory && dir.isNotEmpty) ...[
                   const SizedBox(width: 10),
                   Flexible(
                     child: Text(
@@ -1178,51 +1611,26 @@ class _AccentButton extends StatelessWidget {
                         color: Colors.white,
                       ),
                     )
-                  : Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
+                  : Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      // A long branch name is cut off.
+                      child: Tooltip(
+                        message: label,
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
                       ),
                     ),
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _MoreButton extends StatelessWidget {
-  const _MoreButton({
-    required this.tooltip,
-    required this.items,
-    required this.onSelected,
-  });
-
-  final String tooltip;
-  final List<PopupMenuEntry<String>> items;
-  final ValueChanged<String> onSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    final b = context.branchi;
-    return PopupMenuButton<String>(
-      tooltip: tooltip,
-      onSelected: onSelected,
-      itemBuilder: (_) => items,
-      position: PopupMenuPosition.over,
-      child: Container(
-        width: 36,
-        height: 36,
-        decoration: BoxDecoration(
-          border: Border.fromBorderSide(b.hairline),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Icon(Icons.keyboard_arrow_down, size: 16, color: b.fg),
       ),
     );
   }

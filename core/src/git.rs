@@ -418,6 +418,9 @@ impl GitRepo {
             opts.include_untracked(true)
                 .recurse_untracked_dirs(true)
                 .show_untracked_content(true);
+            if self.is_ignored_file(path)? {
+                return self.ignored_file_diff(path);
+            }
             self.repo.diff_index_to_workdir(None, Some(&mut opts))?
         };
 
@@ -431,6 +434,30 @@ impl GitRepo {
         })
         .with_context(|| format!("failed to diff file: {path}"))?;
         Ok(patch)
+    }
+
+    fn is_ignored_file(&self, path: &str) -> Result<bool> {
+        let tracked = self.repo.index()?.get_path(Path::new(path), 0).is_some();
+        Ok(!tracked && self.repo.is_path_ignored(path)?)
+    }
+
+    /// An ignored file shown as fully added.
+    fn ignored_file_diff(&self, path: &str) -> Result<String> {
+        // Ignored files can be huge, e.g. logs and database dumps.
+        const MAX_SIZE: u64 = 2 * 1024 * 1024;
+
+        let full = self
+            .repo
+            .workdir()
+            .context("repository has no files")?
+            .join(path);
+        if std::fs::metadata(&full)?.len() > MAX_SIZE {
+            anyhow::bail!("the file is too large to show");
+        }
+        let content = std::fs::read(&full)?;
+        let file = Some(Path::new(path));
+        let mut patch = git2::Patch::from_buffers(&[], file, &content, file, None)?;
+        Ok(String::from_utf8_lossy(&patch.to_buf()?).into_owned())
     }
 
     fn diff_to_file_entries(diff: &Diff) -> Result<Vec<DiffFileEntry>> {
@@ -747,10 +774,104 @@ impl GitRepo {
 
     /// Stage a file (equivalent to `git add <path>`).
     pub fn stage(&self, path: impl AsRef<Path>) -> Result<()> {
+        let path = path.as_ref().to_str().context("path is not valid UTF-8")?;
         let mut index = self.repo.index()?;
-        index.add_path(path.as_ref())?;
+        self.add_to_index(&mut index, path)?;
         index.write()?;
         Ok(())
+    }
+
+    /// Records the working-tree state of `path` in `index`: its content, or
+    /// its removal when it was deleted. A folder (`path` ending in `/`) adds
+    /// every file inside. Ignored files are added too. Returns the index
+    /// paths that were touched.
+    fn add_to_index(&self, index: &mut git2::Index, path: &str) -> Result<Vec<String>> {
+        use std::io::ErrorKind;
+
+        let workdir = self.repo.workdir().context("repository has no files")?;
+        let name = path.trim_end_matches('/');
+        let full = workdir.join(name);
+        let is_dir = match std::fs::symlink_metadata(&full) {
+            Ok(metadata) => metadata.is_dir(),
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                // Deleted (or, with only stages 1-3, a deleted conflict).
+                if (0..=3).all(|stage| index.get_path(Path::new(name), stage).is_none()) {
+                    anyhow::bail!("file not found: {name}");
+                }
+                index.remove_path(Path::new(name))?;
+                return Ok(vec![name.to_string()]);
+            }
+            Err(e) => return Err(e).with_context(|| format!("cannot read: {name}")),
+        };
+        // A folder with its own `.git` is added as a submodule, like git does.
+        if !is_dir || full.join(".git").exists() {
+            index
+                .add_path(Path::new(name))
+                .with_context(|| format!("failed to add {name}"))?;
+            return Ok(vec![name.to_string()]);
+        }
+        if !path.ends_with('/') {
+            // A tracked file that a folder has taken the place of.
+            index.remove_path(Path::new(name))?;
+            return Ok(vec![name.to_string()]);
+        }
+        let mut touched = Vec::new();
+        for child in self.list_folder(path)? {
+            touched.extend(self.add_to_index(index, &child)?);
+        }
+        Ok(touched)
+    }
+
+    /// Files and folders directly in `folder` (repository-relative, ending
+    /// in `/`): folders first, with a trailing `/`, each sorted by name.
+    fn list_folder(&self, folder: &str) -> Result<Vec<String>> {
+        let workdir = self.repo.workdir().context("repository has no files")?;
+        let mut folders = Vec::new();
+        let mut files = Vec::new();
+        for entry in std::fs::read_dir(workdir.join(folder))
+            .with_context(|| format!("cannot read folder: {folder}"))?
+        {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name
+                .to_str()
+                .with_context(|| format!("file name is not valid UTF-8 in {folder}"))?;
+            if name == ".git" {
+                continue;
+            }
+            if entry.file_type()?.is_dir() {
+                folders.push(format!("{folder}{name}/"));
+            } else {
+                files.push(format!("{folder}{name}"));
+            }
+        }
+        folders.sort();
+        files.sort();
+        folders.extend(files);
+        Ok(folders)
+    }
+
+    /// Files left out by `.gitignore`. With an empty `folder`, all of them,
+    /// a fully ignored folder being one entry ending in `/`; otherwise what
+    /// is directly inside that ignored folder.
+    pub fn ignored(&self, folder: &str) -> Result<Vec<String>> {
+        if !folder.is_empty() {
+            return self.list_folder(folder);
+        }
+        let mut opts = StatusOptions::new();
+        opts.include_untracked(true)
+            .recurse_untracked_dirs(true)
+            .include_ignored(true)
+            .recurse_ignored_dirs(false);
+        let mut paths: Vec<String> = self
+            .repo
+            .statuses(Some(&mut opts))?
+            .iter()
+            .filter(|entry| entry.status().is_ignored())
+            .filter_map(|entry| entry.path().map(str::to_string))
+            .collect();
+        paths.sort();
+        Ok(paths)
     }
 
     /// Unstage a file (equivalent to `git reset <path>`), leaving the
@@ -1244,6 +1365,70 @@ impl GitRepo {
         )?;
         self.clear_merge_state()?;
 
+        Ok(oid.to_string())
+    }
+
+    /// Commits only the given files, using the configured identity: the
+    /// staged version of `staged`, and the working-tree version of
+    /// `worktree` (which gets staged on the way; see
+    /// [`GitRepo::add_to_index`]). Anything else that is staged stays
+    /// staged. Returns the new commit's id.
+    pub fn commit_selected(
+        &self,
+        message: &str,
+        staged: &[String],
+        worktree: &[String],
+    ) -> Result<String> {
+        let signature = self
+            .repo
+            .signature()
+            .context("no user.name/user.email configured for this repository")?;
+        let mut index = self.repo.index()?;
+        if index.has_conflicts() {
+            anyhow::bail!("Resolve all conflicts before committing.");
+        }
+        if self.merge_state()?.is_some() {
+            anyhow::bail!("Finish the merge or rebase in progress first.");
+        }
+
+        let mut paths = staged.to_vec();
+        for path in worktree {
+            paths.extend(self.add_to_index(&mut index, path)?);
+        }
+
+        // The commit's tree: HEAD with just these paths taken from the index.
+        let parent = self.repo.head().ok().and_then(|h| h.peel_to_commit().ok());
+        let mut selected = git2::Index::new()?;
+        if let Some(parent) = &parent {
+            selected.read_tree(&parent.tree()?)?;
+        }
+        for path in &paths {
+            match index.get_path(Path::new(path), 0) {
+                Some(entry) => selected.add(&entry)?,
+                None => {
+                    optional(selected.remove(Path::new(path), 0))?;
+                }
+            }
+        }
+        let tree = self.repo.find_tree(selected.write_tree_to(&self.repo)?)?;
+        let unchanged = match &parent {
+            Some(parent) => parent.tree_id() == tree.id(),
+            None => tree.is_empty(),
+        };
+        if unchanged {
+            anyhow::bail!("The selected files have nothing to commit.");
+        }
+
+        index.write()?;
+        let parents: Vec<&git2::Commit> = parent.iter().collect();
+        let oid = self.repo.commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            message,
+            &tree,
+            &parents,
+        )?;
         Ok(oid.to_string())
     }
 
@@ -2955,5 +3140,139 @@ mod tests {
             request.starts_with("CONNECT git.invalid:443"),
             "unexpected request: {request}"
         );
+    }
+
+    fn commit_all(repo: &GitRepo, message: &str) {
+        repo.commit(message, "Test User", "t@example.com").unwrap();
+    }
+
+    fn with_identity(repo: &GitRepo) {
+        let mut config = repo.repo.config().unwrap();
+        config.set_str("user.name", "Test User").unwrap();
+        config.set_str("user.email", "t@example.com").unwrap();
+    }
+
+    fn head_file(repo: &GitRepo, path: &str) -> Option<String> {
+        let tree = repo.repo.head().unwrap().peel_to_tree().unwrap();
+        let entry = tree.get_path(Path::new(path)).ok()?;
+        let blob = repo.repo.find_blob(entry.id()).unwrap();
+        Some(String::from_utf8(blob.content().to_vec()).unwrap())
+    }
+
+    fn strings(paths: &[&str]) -> Vec<String> {
+        paths.iter().map(|p| p.to_string()).collect()
+    }
+
+    #[test]
+    fn commit_selected_takes_only_the_given_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        with_identity(&repo);
+        for name in ["a", "b", "c", "gone", "half"] {
+            write_file(dir.path(), name, "old");
+            repo.stage(name).unwrap();
+        }
+        commit_all(&repo, "first");
+
+        // Staged: a, b, half. Not staged: c, gone, new and more of half.
+        for name in ["a", "b", "half"] {
+            write_file(dir.path(), name, "staged");
+            repo.stage(name).unwrap();
+        }
+        write_file(dir.path(), "half", "later");
+        write_file(dir.path(), "c", "changed");
+        write_file(dir.path(), "new", "new");
+        fs::remove_file(dir.path().join("gone")).unwrap();
+
+        repo.commit_selected(
+            "second",
+            &strings(&["a", "half"]),
+            &strings(&["c", "gone", "new"]),
+        )
+        .unwrap();
+
+        assert_eq!(head_file(&repo, "a").as_deref(), Some("staged"));
+        assert_eq!(head_file(&repo, "half").as_deref(), Some("staged"));
+        assert_eq!(head_file(&repo, "c").as_deref(), Some("changed"));
+        assert_eq!(head_file(&repo, "new").as_deref(), Some("new"));
+        assert_eq!(head_file(&repo, "gone"), None);
+        assert_eq!(head_file(&repo, "b").as_deref(), Some("old"));
+
+        // What was left out is still staged / unstaged as before.
+        let mut left: Vec<_> = repo
+            .status()
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.path, e.staged.is_some(), e.unstaged.is_some()))
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                ("b".to_string(), true, false),
+                ("half".to_string(), false, true)
+            ]
+        );
+
+        assert!(repo.commit_selected("empty", &[], &[]).is_err());
+    }
+
+    #[test]
+    fn commit_selected_works_for_the_first_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        with_identity(&repo);
+        write_file(dir.path(), "a", "a");
+        write_file(dir.path(), "b", "b");
+        repo.stage("b").unwrap();
+        repo.commit_selected("first", &[], &strings(&["a"]))
+            .unwrap();
+        assert!(head_file(&repo, "a").is_some());
+        assert!(head_file(&repo, "b").is_none());
+        assert!(repo.status().unwrap()[0].staged.is_some());
+    }
+
+    #[test]
+    fn ignored_files_are_listed_and_can_be_committed() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        with_identity(&repo);
+        write_file(dir.path(), ".gitignore", "vendor/\n.env\n[x]/\n");
+        write_file(dir.path(), ".env", "KEY=1\n");
+        fs::create_dir_all(dir.path().join("vendor/lib")).unwrap();
+        write_file(dir.path(), "vendor/autoload.php", "auto");
+        write_file(dir.path(), "vendor/lib/a.php", "a");
+        repo.stage(".gitignore").unwrap();
+        commit_all(&repo, "first");
+
+        assert!(repo.status().unwrap().is_empty());
+        assert_eq!(repo.ignored("").unwrap(), [".env", "vendor/"]);
+        assert_eq!(
+            repo.ignored("vendor/").unwrap(),
+            ["vendor/lib/", "vendor/autoload.php"]
+        );
+        let diff = repo.working_file_diff(".env", false).unwrap();
+        assert!(diff.contains("+KEY=1"), "{diff}");
+
+        repo.commit_selected("second", &[], &strings(&[".env", "vendor/"]))
+            .unwrap();
+        assert!(head_file(&repo, ".env").is_some());
+        assert!(head_file(&repo, "vendor/autoload.php").is_some());
+        assert!(head_file(&repo, "vendor/lib/a.php").is_some());
+        assert!(repo.ignored("").unwrap().is_empty());
+        assert!(repo.status().unwrap().is_empty());
+    }
+
+    #[test]
+    fn stage_records_a_deleted_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        write_file(dir.path(), "a", "a");
+        repo.stage("a").unwrap();
+        commit_all(&repo, "first");
+        fs::remove_file(dir.path().join("a")).unwrap();
+        repo.stage("a").unwrap();
+        assert_eq!(repo.status().unwrap()[0].staged, Some(FileStatus::Deleted));
+        assert!(repo.stage("missing").is_err());
     }
 }

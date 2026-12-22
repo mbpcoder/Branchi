@@ -13,6 +13,7 @@ import 'commit_list.dart';
 import 'git_actions.dart';
 import 'git_ffi.dart';
 import 'merge.dart';
+import 'changes/commit_selection.dart';
 import 'models.dart';
 import 'panel_layout_store.dart';
 import 'repo_controller.dart';
@@ -72,6 +73,16 @@ class RepositoryViewState extends State<RepositoryView> {
   /// Whether History groups changed files by directory.
   bool _filesAsTree = true;
 
+  /// Whether Changes groups files by directory.
+  bool _changesAsTree = false;
+
+  /// Whether Changes also lists ignored files.
+  bool _showIgnored = false;
+  List<String> _ignored = const [];
+
+  /// The files ticked for the next commit.
+  CommitSelection _commitSelection = CommitSelection();
+
   List<StatusEntry> _status = [];
   bool _isStatusLoading = false;
   String? _statusError;
@@ -110,6 +121,8 @@ class RepositoryViewState extends State<RepositoryView> {
       _selectedCommits = [];
       _diffFiles = [];
       _selectedFilePath = null;
+      _commitSelection = CommitSelection();
+      _ignored = const [];
       _loadRepository();
     }
   }
@@ -230,11 +243,13 @@ class RepositoryViewState extends State<RepositoryView> {
       PanelLayoutStore.loadCommitListWidth(),
     ]);
     final filesAsTree = await PanelLayoutStore.loadHistoryFilesAsTree();
+    final changesAsTree = await PanelLayoutStore.loadChangesFilesAsTree();
     if (!mounted) return;
     setState(() {
       _sidebarWidth = results[0] ?? _defaultSidebarWidth;
       _commitListWidth = results[1] ?? _defaultCommitListWidth;
       _filesAsTree = filesAsTree ?? true;
+      _changesAsTree = changesAsTree ?? false;
     });
   }
 
@@ -313,8 +328,15 @@ class RepositoryViewState extends State<RepositoryView> {
     try {
       final status = await GitActions.status(widget.path);
       final mergeState = await MergeActions.state(widget.path);
+      final ignored = _showIgnored
+          ? await GitActions.ignored(widget.path)
+          : const <String>[];
       if (!mounted) return;
+      _commitSelection.syncStatus(status);
+      // Not when the toggle changed meanwhile: that loads again.
+      if (_showIgnored) _commitSelection.syncIgnored('', ignored);
       setState(() {
+        _ignored = ignored;
         _status = status;
         _mergeState = mergeState;
         _isStatusLoading = false;
@@ -428,11 +450,16 @@ class RepositoryViewState extends State<RepositoryView> {
     }
   }
 
-  Future<bool> _commit(String message) async {
+  Future<bool> _commit(String message, CommitPaths? paths) async {
     if (_mergeState?.isRebase ?? false) return _continueRebase(message);
-    final result = await GitActions.commit(widget.path, message);
+    final result = await GitActions.commit(
+      widget.path,
+      message,
+      paths: paths,
+    );
     if (!mounted) return false;
     if (result.isSuccess) {
+      _commitSelection.onCommitted();
       await Future.wait([_loadStatus(), _loadRepository(showSpinner: false)]);
     } else {
       _showError(result.error!);
@@ -440,8 +467,8 @@ class RepositoryViewState extends State<RepositoryView> {
     return result.isSuccess;
   }
 
-  Future<bool> _commitAndPush(String message) async {
-    final committed = await _commit(message);
+  Future<bool> _commitAndPush(String message, CommitPaths? paths) async {
+    final committed = await _commit(message, paths);
     if (!committed || !mounted) return committed;
 
     String? headBranch;
@@ -521,6 +548,23 @@ class RepositoryViewState extends State<RepositoryView> {
     }
   }
 
+  void _setChangesAsTree(bool asTree) {
+    setState(() => _changesAsTree = asTree);
+    unawaited(PanelLayoutStore.saveChangesFilesAsTree(asTree));
+  }
+
+  void _setShowIgnored(bool show) {
+    setState(() {
+      _showIgnored = show;
+      // Nothing that isn't shown gets committed.
+      if (!show) {
+        _ignored = const [];
+        _commitSelection.clearIgnored();
+      }
+    });
+    if (show) unawaited(_loadStatus());
+  }
+
   void _setFilesAsTree(bool asTree) {
     setState(() => _filesAsTree = asTree);
     unawaited(PanelLayoutStore.saveHistoryFilesAsTree(asTree));
@@ -565,6 +609,14 @@ class RepositoryViewState extends State<RepositoryView> {
     if (_isViewingChanges) {
       return WorkingChangesDetail(
         branchName: _controller.currentBranch,
+        selection: _commitSelection,
+        asTree: _changesAsTree,
+        onAsTreeChanged: _setChangesAsTree,
+        showIgnored: _showIgnored,
+        onShowIgnoredChanged: _setShowIgnored,
+        ignored: _ignored,
+        loadIgnoredFolder: (folder) =>
+            GitActions.ignored(widget.path, folder),
         status: _status,
         isLoading: _isStatusLoading,
         error: _statusError,

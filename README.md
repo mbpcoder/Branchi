@@ -44,6 +44,8 @@ That is what Branchi is being built for.
 - Merge, rebase, create and delete branches from a branch's right-click
   menu; deleting a branch with unmerged commits asks a second time
 - Stage, unstage, revert and commit — or commit and push in one step
+- Tick exactly the files to commit, staged or not, as a list or grouped by
+  directory; ignored files can be shown and committed too
 - Fetch, pull (fast-forward) and push, plus remote management
 - HTTP/HTTPS proxy for git, for all repositories or per repository
 - Auto-pull branch watcher that keeps the current branch up to date
