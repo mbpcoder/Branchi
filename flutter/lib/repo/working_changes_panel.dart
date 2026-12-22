@@ -92,12 +92,16 @@ class WorkingChangesDetail extends StatefulWidget {
     required this.onShowIgnoredChanged,
     required this.ignored,
     required this.loadIgnoredFolder,
+    this.header,
     this.loadDiff,
     this.mergeState,
     this.onResolveConflict,
     this.onAbortMerge,
     this.onSkipRebaseCommit,
   });
+
+  /// Shown above the file list.
+  final Widget? header;
 
   final List<StatusEntry> status;
   final bool isLoading;
@@ -536,6 +540,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  ?widget.header,
                   _buildToolbar(context),
                   Expanded(child: _buildFileList(context)),
                   _buildCommitForm(context),

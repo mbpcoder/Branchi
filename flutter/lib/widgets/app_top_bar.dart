@@ -9,6 +9,7 @@ import '../repo/repo_controller.dart';
 import '../shortcuts/app_shortcuts.dart';
 import '../theme/app_theme.dart';
 import 'auto_pull_button.dart';
+import 'branch_pill.dart';
 import 'tab_bar_row.dart';
 
 /// Height of the first row of [AppTopBar] (title + tabs).
@@ -41,6 +42,8 @@ class AppTopBar extends StatelessWidget {
     required this.onToggleTheme,
     required this.isPinned,
     required this.onTogglePin,
+    required this.onOpenWorktree,
+    required this.onRemovingWorktree,
     this.repoPath,
     this.onOpenTerminal,
   });
@@ -59,6 +62,10 @@ class AppTopBar extends StatelessWidget {
   final VoidCallback onToggleTheme;
   final bool isPinned;
   final VoidCallback onTogglePin;
+
+  /// See [BranchPill].
+  final void Function(String path, {bool terminal}) onOpenWorktree;
+  final ValueChanged<String> onRemovingWorktree;
 
   /// The active tab's repository folder, for the file explorer and git
   /// config buttons.
@@ -164,7 +171,13 @@ class AppTopBar extends StatelessWidget {
           Expanded(
             child: Row(
               children: [
-                Flexible(child: _BranchPill(controller: controller)),
+                Flexible(
+                  child: BranchPill(
+                    controller: controller,
+                    onOpenWorktree: onOpenWorktree,
+                    onRemovingWorktree: onRemovingWorktree,
+                  ),
+                ),
                 const SizedBox(width: 24),
                 _SectionTabs(controller: controller),
               ],
@@ -211,78 +224,6 @@ class AppTopBar extends StatelessWidget {
           const SizedBox(width: 12),
           _RemoteActions(controller: controller),
         ],
-      ),
-    );
-  }
-}
-
-/// The current-branch pill; opens a local-branch switcher.
-class _BranchPill extends StatelessWidget {
-  const _BranchPill({required this.controller});
-
-  final RepoController controller;
-
-  Future<void> _checkout(BuildContext context, String name) async {
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final result = await controller.checkout(name);
-    if (!result.isSuccess) {
-      messenger?.showSnackBar(SnackBar(content: Text(result.error!)));
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final b = context.branchi;
-    final current = controller.currentBranch;
-    final local = controller.branches.where((br) => !br.isRemote).toList()
-      ..sort((x, y) => x.name.compareTo(y.name));
-    return MenuAnchor(
-      alignmentOffset: const Offset(0, 6),
-      style: const MenuStyle(minimumSize: WidgetStatePropertyAll(Size(200, 0))),
-      menuChildren: [
-        for (final branch in local)
-          MenuItemButton(
-            onPressed: branch.isHead
-                ? null
-                : () => _checkout(context, branch.name),
-            leadingIcon: SizedBox(
-              width: 14,
-              child: branch.isHead
-                  ? Icon(Icons.check, size: 14, color: b.accent)
-                  : null,
-            ),
-            child: Text(
-              branch.name,
-              style: b.mono(
-                fontSize: 12,
-                color: branch.isHead ? b.fg : b.muted,
-              ),
-            ),
-          ),
-      ],
-      builder: (context, menu, _) => _HoverBox(
-        tooltip: translate('switch_branch'),
-        onTap: local.isEmpty
-            ? null
-            : () => menu.isOpen ? menu.close() : menu.open(),
-        borderRadius: 999,
-        border: true,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.call_split, size: 12, color: b.muted),
-            const SizedBox(width: 6),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 200),
-              child: Text(
-                current ?? '—',
-                overflow: TextOverflow.ellipsis,
-                style: b.mono(fontSize: 12),
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -452,23 +393,19 @@ class _RemoteActions extends StatelessWidget {
   }
 }
 
-/// A small hoverable, clickable box with a 6px (or pill) radius.
+/// A small hoverable, clickable box with a 6px radius.
 class _HoverBox extends StatefulWidget {
   const _HoverBox({
     required this.child,
     required this.onTap,
     this.tooltip,
     this.padding = EdgeInsets.zero,
-    this.borderRadius = 6,
-    this.border = false,
   });
 
   final Widget child;
   final VoidCallback? onTap;
   final String? tooltip;
   final EdgeInsetsGeometry padding;
-  final double borderRadius;
-  final bool border;
 
   @override
   State<_HoverBox> createState() => _HoverBoxState();
@@ -495,8 +432,7 @@ class _HoverBoxState extends State<_HoverBox> {
             color: _hovered && widget.onTap != null
                 ? b.hover
                 : Colors.transparent,
-            borderRadius: BorderRadius.circular(widget.borderRadius),
-            border: widget.border ? Border.all(color: b.line) : null,
+            borderRadius: BorderRadius.circular(6),
           ),
           child: widget.child,
         ),

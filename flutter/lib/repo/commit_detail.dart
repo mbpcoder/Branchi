@@ -27,7 +27,11 @@ class CommitDetail extends StatelessWidget {
     required this.onSelectFile,
     required this.onOpenFile,
     required this.onFilesAsTreeChanged,
+    this.header,
   });
+
+  /// Shown instead of the commits' own header, e.g. for a stash.
+  final Widget? header;
 
   /// The selected commits, newest first.
   final List<CommitEntry> commits;
@@ -47,7 +51,7 @@ class CommitDetail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final b = context.branchi;
-    if (commits.isEmpty) {
+    if (commits.isEmpty && header == null) {
       return Center(
         child: Text(
           'Select a commit to see its changes',
@@ -104,7 +108,7 @@ class CommitDetail extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(32, 0, 32, 24),
               child: _PatchView(
                 key: ValueKey(
-                  '${commits.first.id}..${commits.last.id}:'
+                  '${commits.firstOrNull?.id}..${commits.lastOrNull?.id}:'
                   '${selectedFile.path}',
                 ),
                 file: selectedFile,
@@ -118,7 +122,9 @@ class CommitDetail extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (commits.length == 1)
+        if (header != null)
+          header!
+        else if (commits.length == 1)
           _CommitHeader(commit: commits.single)
         else
           _RangeHeader(commits: commits),

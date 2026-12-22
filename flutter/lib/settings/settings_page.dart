@@ -21,10 +21,8 @@ import '../update/update_settings_section.dart';
 /// ids accepted by [SettingsPage.initialSection].
 enum SettingsSection {
   appearance('appearance', 'settings_appearance'),
-  gitIdentity('git_identity', 'settings_git_identity'),
-  proxy('proxy', 'settings_proxy'),
+  git('git', 'settings_git'),
   terminal('terminal', 'terminal'),
-  branchWatcher(kSettingsSectionBranchWatcher, 'branch_watcher'),
   updates('updates', 'updates'),
   shortcuts('shortcuts', 'settings_shortcuts'),
   logs('logs', 'logs');
@@ -34,23 +32,28 @@ enum SettingsSection {
   final String id;
   final String labelKey;
 
-  static SettingsSection fromId(String? id) => SettingsSection.values
-      .firstWhere((s) => s.id == id, orElse: () => SettingsSection.appearance);
+  static SettingsSection fromId(String? id) =>
+      id == kSettingsSectionBranchWatcher
+          ? SettingsSection.git
+          : SettingsSection.values.firstWhere(
+              (s) => s.id == id,
+              orElse: () => SettingsSection.appearance,
+            );
 }
 
 /// Settings page opened from the gear icon in the top toolbar: a 52px
 /// header with a back chevron, a 220px section list and the selected
 /// section's content (max 720px wide).
 ///
-/// Sections: appearance (theme, accent, language), git identity (global
-/// user.name/user.email), git proxy, terminal (shells), branch watcher (auto-pull for
-/// the open repository + watcher preferences) and logs.
+/// Sections: appearance (theme, accent, language), git (global
+/// user.name/user.email, proxy, and the branch watcher: auto-pull for the
+/// open repository + watcher preferences), terminal (shells) and logs.
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, this.initialSection});
 
-  /// Id of the section to select when the page opens, e.g.
-  /// [kSettingsSectionBranchWatcher] (`'branch_watcher'`); see
-  /// [SettingsSection]. `null` opens Appearance. Open the page via
+  /// Id of the section to select when the page opens; see
+  /// [SettingsSection]. [kSettingsSectionBranchWatcher] opens Git, scrolled
+  /// to the branch watcher. `null` opens Appearance. Open the page via
   /// [openSettings] rather than pushing it directly.
   final String? initialSection;
 
@@ -61,21 +64,36 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   late SettingsSection _section = SettingsSection.fromId(widget.initialSection);
   RepoController? _repo;
+  final _branchWatcherKey = GlobalKey();
 
   final _nameController = TextEditingController();
   final _emailController = TextEditingController();
+  late final Future<void> _gitConfigLoaded;
   bool _loadingGitConfig = true;
   bool _savingGitConfig = false;
 
   @override
   void initState() {
     super.initState();
-    _loadGlobalGitConfig();
+    _gitConfigLoaded = _loadGlobalGitConfig();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final repo = findOpenRepoController(context);
       if (repo != null) setState(() => _repo = repo);
+      if (widget.initialSection == kSettingsSectionBranchWatcher) {
+        _showBranchWatcher();
+      }
     });
+  }
+
+  /// Once the parts above it have their final height.
+  Future<void> _showBranchWatcher() async {
+    await _gitConfigLoaded;
+    await WidgetsBinding.instance.endOfFrame;
+    final target = _branchWatcherKey.currentContext;
+    if (target != null && target.mounted) {
+      await Scrollable.ensureVisible(target);
+    }
   }
 
   @override
@@ -277,14 +295,29 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget _content() {
     return switch (_section) {
       SettingsSection.appearance => const _AppearanceSection(),
-      SettingsSection.gitIdentity => _gitIdentity(),
-      SettingsSection.proxy => const ProxySection(),
+      SettingsSection.git => _git(),
       SettingsSection.terminal => _terminal(),
-      SettingsSection.branchWatcher => BranchWatcherSection(controller: _repo),
       SettingsSection.updates => const UpdateSettingsSection(),
       SettingsSection.shortcuts => const _ShortcutsSection(),
       SettingsSection.logs => const _LogsSection(),
     };
+  }
+
+  Widget _git() {
+    const divider = Padding(
+      padding: EdgeInsets.symmetric(vertical: 40),
+      child: Divider(height: 1),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _gitIdentity(),
+        divider,
+        const ProxySection(),
+        divider,
+        BranchWatcherSection(key: _branchWatcherKey, controller: _repo),
+      ],
+    );
   }
 
   Widget _gitIdentity() {

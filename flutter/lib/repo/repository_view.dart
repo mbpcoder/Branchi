@@ -18,6 +18,11 @@ import 'changes/discard_dialog.dart';
 import 'models.dart';
 import 'panel_layout_store.dart';
 import 'repo_controller.dart';
+import 'confirm_dialog.dart';
+import 'stash/stash.dart';
+import 'stash/stash_dialog.dart';
+import 'stash/stash_view.dart';
+import '../l10n/app_locale.dart';
 import 'working_changes_panel.dart';
 
 const double _defaultSidebarWidth = 220;
@@ -91,6 +96,12 @@ class RepositoryViewState extends State<RepositoryView> {
   /// A merge stopped on conflicts, shown in Changes until finished.
   MergeState? _mergeState;
 
+  List<StashEntry> _stashes = const [];
+
+  /// Whether Changes shows the stashes instead of the files.
+  bool _showStashes = false;
+  bool _isStashBusy = false;
+
   double _sidebarWidth = _defaultSidebarWidth;
   double _commitListWidth = _defaultCommitListWidth;
 
@@ -124,6 +135,8 @@ class RepositoryViewState extends State<RepositoryView> {
       _selectedFilePath = null;
       _commitSelection = CommitSelection();
       _ignored = const [];
+      _stashes = const [];
+      _showStashes = false;
       _loadRepository();
     }
   }
@@ -329,6 +342,7 @@ class RepositoryViewState extends State<RepositoryView> {
     try {
       final status = await GitActions.status(widget.path);
       final mergeState = await MergeActions.state(widget.path);
+      final stashes = await StashActions.list(widget.path);
       final ignored = _showIgnored
           ? await GitActions.ignored(widget.path)
           : const <String>[];
@@ -340,6 +354,7 @@ class RepositoryViewState extends State<RepositoryView> {
         _ignored = ignored;
         _status = status;
         _mergeState = mergeState;
+        _stashes = stashes;
         _isStatusLoading = false;
       });
       _controller.updateChangesCount(status.length);
@@ -445,6 +460,78 @@ class RepositoryViewState extends State<RepositoryView> {
     if (!result.isSuccess) _showError(result.error!);
     // Also after a failure, which may have discarded some of them.
     await _loadStatus();
+  }
+
+  /// Runs a stash action, one at a time, then reloads. True on success.
+  Future<bool> _runStash(Future<void> Function() action) async {
+    if (_isStashBusy) return false;
+    setState(() => _isStashBusy = true);
+    var ok = false;
+    try {
+      await action();
+      ok = true;
+    } on GitFfiException catch (e) {
+      if (mounted) _showError(e.message);
+    }
+    if (!mounted) return ok;
+    setState(() => _isStashBusy = false);
+    await _loadStatus();
+    return ok;
+  }
+
+  Future<void> _stash() async {
+    final request = await showStashDialog(
+      context,
+      status: _status,
+      ticked: {
+        for (final e in _status)
+          if (e.staged != null && _commitSelection.isStagedTicked(e.path) ||
+              e.unstaged != null && _commitSelection.isUnstagedTicked(e.path))
+            e.path,
+      },
+    );
+    if (request == null || !mounted) return;
+    await _runStash(() => StashActions.save(widget.path, request));
+  }
+
+  Future<void> _applyStash(StashEntry stash, {required bool pop}) async {
+    var conflicts = const <String>[];
+    final ok = await _runStash(() async {
+      conflicts = await StashActions.apply(widget.path, stash, pop: pop);
+    });
+    if (!ok || !mounted) return;
+    setState(() => _showStashes = false);
+    if (conflicts.isNotEmpty) {
+      _showError(translate('stash_conflicts')
+          .replaceAll('{files}', conflicts.join(', ')));
+    }
+  }
+
+  Future<void> _dropStash(StashEntry stash) async {
+    final confirmed = await confirmDanger(
+      context,
+      title: translate('stash_drop_title'),
+      body: translate('stash_drop_body')
+          .replaceAll('{name}', stash.message)
+          .replaceAll('{count}', '${stash.files}'),
+      action: translate('stash_drop'),
+    );
+    if (!confirmed || !mounted) return;
+    await _runStash(() => StashActions.drop(widget.path, stash));
+  }
+
+  Future<void> _branchFromStash(StashEntry stash) async {
+    final name = await askBranchName(
+      context,
+      title: translate('stash_branch_title'),
+    );
+    if (name == null || !mounted) return;
+    final ok = await _runStash(
+      () => StashActions.branch(widget.path, stash, name),
+    );
+    if (!mounted) return;
+    if (ok) setState(() => _showStashes = false);
+    await _loadRepository(showSpinner: false);
   }
 
   /// Continues (or with [skip], skips a commit of) a stopped rebase.
@@ -619,7 +706,17 @@ class RepositoryViewState extends State<RepositoryView> {
   Widget _buildGitView(BuildContext context) {
     // Changes is its own full-width screen: file lists + diff + commit box.
     if (_isViewingChanges) {
-      return WorkingChangesDetail(
+      final header = ChangesSwitch(
+        files: _status.length,
+        stashes: _stashes.length,
+        showStashes: _showStashes,
+        onChanged: (v) => setState(() => _showStashes = v),
+        onStash: _status.isEmpty || _mergeState != null || _isStashBusy
+            ? null
+            : _stash,
+      );
+      final files = WorkingChangesDetail(
+        header: header,
         branchName: _controller.currentBranch,
         selection: _commitSelection,
         asTree: _changesAsTree,
@@ -649,6 +746,29 @@ class RepositoryViewState extends State<RepositoryView> {
         },
         loadDiff: (entry, {required staged}) =>
             GitActions.workingDiff(widget.path, entry.path, staged: staged),
+      );
+      // Both stay, so a half-written commit message does too.
+      return IndexedStack(
+        sizing: StackFit.expand,
+        index: _showStashes ? 1 : 0,
+        children: [
+          files,
+          _showStashes
+              ? StashView(
+                  header: header,
+                  stashes: _stashes,
+                  busy: _isStashBusy,
+                  loadFiles: (stash) =>
+                      StashActions.files(widget.path, stash.id),
+                  onApply: _applyStash,
+                  onDrop: _dropStash,
+                  onBranch: _branchFromStash,
+                  onOpenFile: _openFileInEditor,
+                  filesAsTree: _filesAsTree,
+                  onFilesAsTreeChanged: _setFilesAsTree,
+                )
+              : const SizedBox(),
+        ],
       );
     }
     return Row(

@@ -5,6 +5,7 @@ import '../l10n/app_locale.dart';
 import '../theme/app_theme.dart';
 import 'branch_base_prefs.dart';
 import 'file_explorer.dart';
+import 'confirm_dialog.dart';
 import 'git_actions.dart';
 import 'merge.dart';
 import 'models.dart';
@@ -311,75 +312,19 @@ class _BranchSidebarState extends State<BranchSidebar> {
   Future<String?> _promptCreateLocalBranch(
     String suggestedName, {
     String? title,
-  }) {
-    final controller = TextEditingController(text: suggestedName);
-    return showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(title ?? translate('bs_no_local_title')),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration:
-              InputDecoration(labelText: translate('bs_new_branch_name')),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: Text(translate('cancel')),
-          ),
-          FilledButton(
-            onPressed: () {
-              final name = controller.text.trim();
-              if (name.isNotEmpty) Navigator.pop(dialogContext, name);
-            },
-            child: Text(translate('bs_create')),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// A confirm dialog with a red [action] button; true when confirmed.
-  Future<bool> _confirmDanger({
-    required String title,
-    required String body,
-    required String action,
-  }) async {
-    final b = context.branchi;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(title),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Text(body),
-        ),
-        actions: [
-          TextButton(
-            autofocus: true,
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(translate('cancel')),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: b.del,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(action),
-          ),
-        ],
-      ),
-    );
-    return confirmed == true && mounted;
-  }
+  }) =>
+      askBranchName(
+        context,
+        title: title ?? translate('bs_no_local_title'),
+        suggested: suggestedName,
+      );
 
   /// Deletes [branch] after confirming. A remote branch is deleted on the
   /// server. A local branch with commits its base lacks needs a second,
   /// explicit confirmation, since deleting it loses them.
   Future<void> _delete(BranchEntry branch) async {
-    final confirmed = await _confirmDanger(
+    final confirmed = await confirmDanger(
+      context,
       title: branch.isRemote
           ? translate('branch_delete_remote_title')
               .replaceAll('{remote}', branch.name.split('/').first)
@@ -413,7 +358,8 @@ class _BranchSidebarState extends State<BranchSidebar> {
               .replaceAll('{n}', '${unmerged.commits}')
               .replaceAll('{base}', base ?? '');
         }
-        final again = await _confirmDanger(
+        final again = await confirmDanger(
+      context,
           title: translate('bs_unmerged_title'),
           body: body,
           action: translate('bs_delete_anyway'),

@@ -19,6 +19,14 @@ class GitFfiException implements Exception {
 typedef _InitLoggingNative = Void Function();
 typedef _InitLoggingDart = void Function();
 
+/// Core functions taking strings, some also a flag.
+typedef _Strings1 = Pointer<Utf8> Function(Pointer<Utf8>);
+typedef _Strings2 = Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>);
+typedef _Strings3 = Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>);
+typedef _Strings4 = Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>);
+typedef _Strings2FlagNative = Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>, Bool);
+typedef _Strings2Flag = Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>, bool);
+
 typedef _InitNative = Pointer<Utf8> Function(Pointer<Utf8> path);
 typedef _InitDart = Pointer<Utf8> Function(Pointer<Utf8> path);
 
@@ -378,6 +386,36 @@ class GitFfi {
             lib.lookupFunction<_RevertFileNative, _RevertFileDart>(
           'branchi_discard_files',
         ),
+        _stashes = lib.lookupFunction<_Strings1, _Strings1>(
+          'branchi_stashes',
+        ),
+        _stashFiles = lib.lookupFunction<_Strings2, _Strings2>(
+          'branchi_stash_files',
+        ),
+        _stashSave = lib.lookupFunction<_Strings2, _Strings2>(
+          'branchi_stash_save',
+        ),
+        _stashApply = lib.lookupFunction<_Strings2FlagNative, _Strings2Flag>(
+          'branchi_stash_apply',
+        ),
+        _stashDrop = lib.lookupFunction<_Strings2, _Strings2>(
+          'branchi_stash_drop',
+        ),
+        _stashBranch = lib.lookupFunction<_Strings3, _Strings3>(
+          'branchi_stash_branch',
+        ),
+        _worktrees = lib.lookupFunction<_Strings1, _Strings1>(
+          'branchi_worktrees',
+        ),
+        _addWorktree = lib.lookupFunction<_Strings4, _Strings4>(
+          'branchi_add_worktree',
+        ),
+        _lockWorktree = lib.lookupFunction<_Strings2FlagNative, _Strings2Flag>(
+          'branchi_lock_worktree',
+        ),
+        _removeWorktree = lib.lookupFunction<_Strings2FlagNative, _Strings2Flag>(
+          'branchi_remove_worktree',
+        ),
         _workingDiff =
             lib.lookupFunction<_WorkingDiffNative, _WorkingDiffDart>(
           'branchi_working_diff',
@@ -498,6 +536,16 @@ class GitFfi {
   final _UnstageDart _unstage;
   final _RevertFileDart _revertFile;
   final _RevertFileDart _discardFiles;
+  final _Strings1 _stashes;
+  final _Strings2 _stashFiles;
+  final _Strings2 _stashSave;
+  final _Strings2Flag _stashApply;
+  final _Strings2 _stashDrop;
+  final _Strings3 _stashBranch;
+  final _Strings1 _worktrees;
+  final _Strings4 _addWorktree;
+  final _Strings2Flag _lockWorktree;
+  final _Strings2Flag _removeWorktree;
   final _WorkingDiffDart _workingDiff;
   final _CommitDart _commit;
   final _PushDart _push;
@@ -937,6 +985,55 @@ class GitFfi {
         [path, pathsJson],
         (p) => _consumeError(_discardFiles(p[0], p[1])),
       );
+
+  /// Every stash, newest first. This and the calls below throw a
+  /// [GitFfiException] on failure unless they return an error message.
+  List<dynamic> stashes(String path) =>
+      _withStrings([path], (p) => _consumeJsonList(_stashes(p[0])));
+
+  List<dynamic> stashFiles(String path, String id) => _withStrings(
+      [path, id], (p) => _consumeJsonList(_stashFiles(p[0], p[1])));
+
+  void _orThrow(Pointer<Utf8> errPtr) {
+    final error = _consumeError(errPtr);
+    if (error != null) throw GitFfiException(error);
+  }
+
+  void stashSave(String path, String optionsJson) => _withStrings(
+      [path, optionsJson], (p) => _orThrow(_stashSave(p[0], p[1])));
+
+  /// Returns the files left in conflict.
+  List<dynamic> stashApply(String path, String id, bool pop) => _withStrings(
+      [path, id], (p) => _consumeJsonList(_stashApply(p[0], p[1], pop)));
+
+  void stashDrop(String path, String id) =>
+      _withStrings([path, id], (p) => _orThrow(_stashDrop(p[0], p[1])));
+
+  void stashBranch(String path, String id, String name) => _withStrings(
+      [path, id, name], (p) => _orThrow(_stashBranch(p[0], p[1], p[2])));
+
+  List<dynamic> worktrees(String path) =>
+      _withStrings([path], (p) => _consumeJsonList(_worktrees(p[0])));
+
+  /// An empty [start] means [branch] exists already. Null on success, else
+  /// the error, like the next two.
+  String? addWorktree(
+    String path,
+    String folder,
+    String branch,
+    String start,
+  ) =>
+      _withStrings(
+        [path, folder, branch, start],
+        (p) => _consumeError(_addWorktree(p[0], p[1], p[2], p[3])),
+      );
+
+  String? lockWorktree(String path, String folder, bool locked) => _withStrings(
+      [path, folder], (p) => _consumeError(_lockWorktree(p[0], p[1], locked)));
+
+  String? removeWorktree(String path, String folder, bool force) =>
+      _withStrings([path, folder],
+          (p) => _consumeError(_removeWorktree(p[0], p[1], force)));
 
   /// Unified-diff patch of the uncommitted changes to [filePath]: the index
   /// against HEAD when [staged], else the working tree against the index.

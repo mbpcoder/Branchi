@@ -168,6 +168,9 @@ class RepoController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  /// Reloads the view after something else changed the repository.
+  void refresh() => _emitChanged();
+
   void _emitChanged() {
     if (!_disposed) _repositoryChanged.add(null);
   }

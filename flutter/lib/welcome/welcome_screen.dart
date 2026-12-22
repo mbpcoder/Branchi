@@ -297,6 +297,17 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     _saveState();
   }
 
+  Future<void> _openWorktree(String path, {bool terminal = false}) async {
+    await _openRepositoryInNewTab(path);
+    if (terminal && mounted) await _openNewTerminal();
+  }
+
+  /// Closes the tab that has [path] open, if any, with its terminals.
+  void _closeRepositoryTab(String path) {
+    final index = _tabIndexForRepository(path);
+    if (index != -1) _closeTab(index);
+  }
+
   void _addTab() {
     setState(() {
       _tabs.add(RepoTab(id: _nextTabId, title: 'New Tab'));
@@ -411,6 +422,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                 onToggleTheme: AppTheme.toggle,
                 isPinned: _isPinned,
                 onTogglePin: _togglePin,
+                onOpenWorktree: _openWorktree,
+                onRemovingWorktree: _closeRepositoryTab,
                 repoPath: tab.path,
                 onOpenTerminal: tab.path == null ? null : _openNewTerminal,
               ),
