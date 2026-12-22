@@ -1,7 +1,7 @@
 # Branchi — cliente Git gratuito e de código aberto para Windows, macOS e Linux
 
 <p align="center">
-  <a href="README.md">English</a> ·
+  <a href="../../README.md">English</a> ·
   <a href="README.fa.md">فارسی</a> ·
   <a href="README.ar.md">العربية</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/branchi-demo.gif" width="820" alt="Demonstração do cliente Git Branchi" />
+  <img src="../branchi-demo.gif" width="820" alt="Demonstração do cliente Git Branchi" />
 </p>
 
 **Branchi** é um cliente Git para desktop, gratuito e de código aberto (MIT), para Windows, macOS e Linux, com núcleo em **Rust** e interface em **Flutter**. Ele cobre o trabalho do dia a dia e traz o que falta na maioria das interfaces gráficas para Git: **atualizar todos os repositórios de uma pasta de uma só vez**, **relatórios de atividade do repositório e de cada autor** e um **terminal integrado**.
@@ -40,16 +40,16 @@ A interface do aplicativo está disponível em português (Brasil), inglês, per
 ## Capturas de tela
 
 <p>
-  <img src="docs/screenshots/history.png" width="400" alt="Histórico de commits" />
-  <img src="docs/screenshots/changes.png" width="400" alt="Alterações e commit" />
+  <img src="../screenshots/history.png" width="400" alt="Histórico de commits" />
+  <img src="../screenshots/changes.png" width="400" alt="Alterações e commit" />
 </p>
 <p>
-  <img src="docs/screenshots/folder-update.png" width="400" alt="Atualização de todos os repositórios Git de uma pasta" />
-  <img src="docs/screenshots/report.png" width="400" alt="Relatório de atividade do repositório" />
+  <img src="../screenshots/folder-update.png" width="400" alt="Atualização de todos os repositórios Git de uma pasta" />
+  <img src="../screenshots/report.png" width="400" alt="Relatório de atividade do repositório" />
 </p>
 <p>
-  <img src="docs/screenshots/worktrees.png" width="400" alt="Worktrees e troca de branch" />
-  <img src="docs/screenshots/stashes.png" width="400" alt="Stashes" />
+  <img src="../screenshots/worktrees.png" width="400" alt="Worktrees e troca de branch" />
+  <img src="../screenshots/stashes.png" width="400" alt="Stashes" />
 </p>
 
 ## Instalação
@@ -86,8 +86,8 @@ Ou baixe o `branchi-macos.dmg` da [versão mais recente](https://github.com/mbpc
 
 ## Mais informações
 
-O guia completo de recursos, a compilação a partir do código-fonte, a assinatura de código e a política de privacidade estão no [README em inglês](README.md).
+O guia completo de recursos, a compilação a partir do código-fonte, a assinatura de código e a política de privacidade estão no [README em inglês](../../README.md).
 
 ## Licença
 
-O Branchi é distribuído sob a [licença MIT](LICENSE).
+O Branchi é distribuído sob a [licença MIT](../../LICENSE).

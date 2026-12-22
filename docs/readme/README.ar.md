@@ -3,7 +3,7 @@
 # Branchi — عميل Git مجاني ومفتوح المصدر لأنظمة ويندوز وماك ولينكس
 
 <p align="center">
-  <a href="README.md">English</a> ·
+  <a href="../../README.md">English</a> ·
   <a href="README.fa.md">فارسی</a> ·
   <b>العربية</b> ·
   <a href="README.zh-CN.md">简体中文</a> ·
@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/branchi-demo.gif" width="820" alt="جولة في عميل Git‏ Branchi" />
+  <img src="../branchi-demo.gif" width="820" alt="جولة في عميل Git‏ Branchi" />
 </p>
 
 **Branchi** عميل Git مكتبي مجاني ومفتوح المصدر (MIT) لأنظمة ويندوز وmacOS ولينكس، بنواة مكتوبة بلغة **Rust** وواجهة **Flutter**. يغطي العمل اليومي مع Git، ويضيف ما تفتقده معظم البرامج المشابهة: **تحديث جميع المستودعات في مجلد دفعة واحدة**، و**تقارير نشاط للمستودع ولكل مؤلف**، و**طرفية مدمجة**، ودعم كامل **للغة العربية والكتابة من اليمين إلى اليسار**.
@@ -42,16 +42,16 @@
 ## لقطات الشاشة
 
 <p>
-  <img src="docs/screenshots/history.png" width="400" alt="سجل الإيداعات" />
-  <img src="docs/screenshots/changes.png" width="400" alt="التغييرات والإيداع" />
+  <img src="../screenshots/history.png" width="400" alt="سجل الإيداعات" />
+  <img src="../screenshots/changes.png" width="400" alt="التغييرات والإيداع" />
 </p>
 <p>
-  <img src="docs/screenshots/folder-update.png" width="400" alt="تحديث جميع المستودعات في مجلد" />
-  <img src="docs/screenshots/report.png" width="400" alt="تقرير نشاط المستودع" />
+  <img src="../screenshots/folder-update.png" width="400" alt="تحديث جميع المستودعات في مجلد" />
+  <img src="../screenshots/report.png" width="400" alt="تقرير نشاط المستودع" />
 </p>
 <p>
-  <img src="docs/screenshots/worktrees.png" width="400" alt="أشجار العمل وتبديل الفروع" />
-  <img src="docs/screenshots/stashes.png" width="400" alt="التغييرات المخبّأة" />
+  <img src="../screenshots/worktrees.png" width="400" alt="أشجار العمل وتبديل الفروع" />
+  <img src="../screenshots/stashes.png" width="400" alt="التغييرات المخبّأة" />
 </p>
 
 ## التثبيت
@@ -104,10 +104,10 @@ xattr -dr com.apple.quarantine /Applications/Branchi.app
 
 ## مزيد من المعلومات
 
-تجد دليل المزايا الكامل والبناء من المصدر وتوقيع الشيفرة والخصوصية في [README بالإنجليزية](README.md).
+تجد دليل المزايا الكامل والبناء من المصدر وتوقيع الشيفرة والخصوصية في [README بالإنجليزية](../../README.md).
 
 ## الترخيص
 
-يُنشر Branchi بموجب [رخصة MIT](LICENSE).
+يُنشر Branchi بموجب [رخصة MIT](../../LICENSE).
 
 </div>

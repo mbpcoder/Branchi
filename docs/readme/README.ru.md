@@ -1,7 +1,7 @@
 # Branchi — бесплатный Git-клиент с открытым исходным кодом для Windows, macOS и Linux
 
 <p align="center">
-  <a href="README.md">English</a> ·
+  <a href="../../README.md">English</a> ·
   <a href="README.fa.md">فارسی</a> ·
   <a href="README.ar.md">العربية</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/branchi-demo.gif" width="820" alt="Обзор Git-клиента Branchi" />
+  <img src="../branchi-demo.gif" width="820" alt="Обзор Git-клиента Branchi" />
 </p>
 
 **Branchi** — бесплатный настольный Git-клиент с открытым исходным кодом (MIT) для Windows, macOS и Linux с ядром на **Rust** и интерфейсом на **Flutter**. Он охватывает повседневную работу и добавляет то, чего нет в большинстве графических клиентов Git: **обновление всех репозиториев в папке сразу**, **отчёты об активности по репозиторию и по каждому автору** и **встроенный терминал**.
@@ -40,16 +40,16 @@
 ## Скриншоты
 
 <p>
-  <img src="docs/screenshots/history.png" width="400" alt="История коммитов" />
-  <img src="docs/screenshots/changes.png" width="400" alt="Изменения и коммит" />
+  <img src="../screenshots/history.png" width="400" alt="История коммитов" />
+  <img src="../screenshots/changes.png" width="400" alt="Изменения и коммит" />
 </p>
 <p>
-  <img src="docs/screenshots/folder-update.png" width="400" alt="Обновление всех Git-репозиториев в папке" />
-  <img src="docs/screenshots/report.png" width="400" alt="Отчёт об активности репозитория" />
+  <img src="../screenshots/folder-update.png" width="400" alt="Обновление всех Git-репозиториев в папке" />
+  <img src="../screenshots/report.png" width="400" alt="Отчёт об активности репозитория" />
 </p>
 <p>
-  <img src="docs/screenshots/worktrees.png" width="400" alt="Рабочие деревья (worktree) и переключение веток" />
-  <img src="docs/screenshots/stashes.png" width="400" alt="Список stash" />
+  <img src="../screenshots/worktrees.png" width="400" alt="Рабочие деревья (worktree) и переключение веток" />
+  <img src="../screenshots/stashes.png" width="400" alt="Список stash" />
 </p>
 
 ## Установка
@@ -86,8 +86,8 @@ xattr -dr com.apple.quarantine /Applications/Branchi.app
 
 ## Подробнее
 
-Полное описание возможностей, сборка из исходного кода, подпись кода и политика конфиденциальности — в [README на английском](README.md).
+Полное описание возможностей, сборка из исходного кода, подпись кода и политика конфиденциальности — в [README на английском](../../README.md).
 
 ## Лицензия
 
-Branchi распространяется по [лицензии MIT](LICENSE).
+Branchi распространяется по [лицензии MIT](../../LICENSE).

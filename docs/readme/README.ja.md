@@ -1,7 +1,7 @@
 # Branchi — Windows・macOS・Linux 対応の無料オープンソース Git クライアント
 
 <p align="center">
-  <a href="README.md">English</a> ·
+  <a href="../../README.md">English</a> ·
   <a href="README.fa.md">فارسی</a> ·
   <a href="README.ar.md">العربية</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/branchi-demo.gif" width="820" alt="Git クライアント Branchi の紹介" />
+  <img src="../branchi-demo.gif" width="820" alt="Git クライアント Branchi の紹介" />
 </p>
 
 **Branchi** は、Windows・macOS・Linux に対応した無料でオープンソース（MIT）のデスクトップ Git クライアントです。コアは **Rust**、UI は **Flutter** で作られています。日々の Git 作業に加えて、多くの Git GUI にはない機能を備えています。**フォルダー内の全リポジトリの一括更新**、**リポジトリ全体と作者ごとのアクティビティレポート**、**内蔵ターミナル**です。
@@ -40,16 +40,16 @@ Git の GUI クライアントや、Fork、Sourcetree、GitHub Desktop、GitKrak
 ## スクリーンショット
 
 <p>
-  <img src="docs/screenshots/history.png" width="400" alt="コミット履歴" />
-  <img src="docs/screenshots/changes.png" width="400" alt="変更とコミット" />
+  <img src="../screenshots/history.png" width="400" alt="コミット履歴" />
+  <img src="../screenshots/changes.png" width="400" alt="変更とコミット" />
 </p>
 <p>
-  <img src="docs/screenshots/folder-update.png" width="400" alt="フォルダー内の全 Git リポジトリの更新" />
-  <img src="docs/screenshots/report.png" width="400" alt="リポジトリのアクティビティレポート" />
+  <img src="../screenshots/folder-update.png" width="400" alt="フォルダー内の全 Git リポジトリの更新" />
+  <img src="../screenshots/report.png" width="400" alt="リポジトリのアクティビティレポート" />
 </p>
 <p>
-  <img src="docs/screenshots/worktrees.png" width="400" alt="ワークツリーとブランチの切り替え" />
-  <img src="docs/screenshots/stashes.png" width="400" alt="スタッシュ" />
+  <img src="../screenshots/worktrees.png" width="400" alt="ワークツリーとブランチの切り替え" />
+  <img src="../screenshots/stashes.png" width="400" alt="スタッシュ" />
 </p>
 
 ## インストール
@@ -86,8 +86,8 @@ xattr -dr com.apple.quarantine /Applications/Branchi.app
 
 ## 詳細情報
 
-機能の詳しい説明、ソースからのビルド、コード署名、プライバシーポリシーについては[英語版 README](README.md) をご覧ください。
+機能の詳しい説明、ソースからのビルド、コード署名、プライバシーポリシーについては[英語版 README](../../README.md) をご覧ください。
 
 ## ライセンス
 
-Branchi は [MIT ライセンス](LICENSE)で公開されています。
+Branchi は [MIT ライセンス](../../LICENSE)で公開されています。

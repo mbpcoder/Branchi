@@ -1,7 +1,7 @@
 # Branchi — 免费开源的 Git 客户端，支持 Windows、macOS 和 Linux
 
 <p align="center">
-  <a href="README.md">English</a> ·
+  <a href="../../README.md">English</a> ·
   <a href="README.fa.md">فارسی</a> ·
   <a href="README.ar.md">العربية</a> ·
   <b>简体中文</b> ·
@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/branchi-demo.gif" width="820" alt="Branchi Git 客户端功能演示" />
+  <img src="../branchi-demo.gif" width="820" alt="Branchi Git 客户端功能演示" />
 </p>
 
 **Branchi** 是一款免费开源（MIT）的桌面 Git 客户端，支持 Windows、macOS 和 Linux，采用 **Rust** 核心和 **Flutter** 界面。它涵盖日常 Git 操作，并提供多数 Git 图形化工具所缺少的功能：**一次更新文件夹中的所有仓库**、**仓库和每位作者的活动报告**，以及**内置终端**。
@@ -40,16 +40,16 @@
 ## 截图
 
 <p>
-  <img src="docs/screenshots/history.png" width="400" alt="提交历史" />
-  <img src="docs/screenshots/changes.png" width="400" alt="更改与提交" />
+  <img src="../screenshots/history.png" width="400" alt="提交历史" />
+  <img src="../screenshots/changes.png" width="400" alt="更改与提交" />
 </p>
 <p>
-  <img src="docs/screenshots/folder-update.png" width="400" alt="更新文件夹中的所有 Git 仓库" />
-  <img src="docs/screenshots/report.png" width="400" alt="仓库活动报告" />
+  <img src="../screenshots/folder-update.png" width="400" alt="更新文件夹中的所有 Git 仓库" />
+  <img src="../screenshots/report.png" width="400" alt="仓库活动报告" />
 </p>
 <p>
-  <img src="docs/screenshots/worktrees.png" width="400" alt="工作树与分支切换" />
-  <img src="docs/screenshots/stashes.png" width="400" alt="贮藏" />
+  <img src="../screenshots/worktrees.png" width="400" alt="工作树与分支切换" />
+  <img src="../screenshots/stashes.png" width="400" alt="贮藏" />
 </p>
 
 ## 安装
@@ -86,8 +86,8 @@ xattr -dr com.apple.quarantine /Applications/Branchi.app
 
 ## 更多信息
 
-完整功能说明、从源码构建、代码签名和隐私政策请参阅[英文 README](README.md)。
+完整功能说明、从源码构建、代码签名和隐私政策请参阅[英文 README](../../README.md)。
 
 ## 许可证
 
-Branchi 基于 [MIT 许可证](LICENSE)发布。
+Branchi 基于 [MIT 许可证](../../LICENSE)发布。
