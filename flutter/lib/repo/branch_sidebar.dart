@@ -4,12 +4,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../l10n/app_locale.dart';
 import '../theme/app_theme.dart';
 import 'branch_base_prefs.dart';
+import 'choose_remote.dart';
 import 'file_explorer.dart';
 import 'confirm_dialog.dart';
 import 'git_actions.dart';
 import 'merge.dart';
 import 'models.dart';
 import 'remotes_dialog.dart';
+import 'tags/tags.dart';
 
 /// Auto-refresh interval choices offered by the watch dropdown, in minutes.
 const List<int> kBranchWatchIntervalsMinutes = [1, 2, 3, 4, 5, 10, 15, 30, 45, 60];
@@ -94,11 +96,19 @@ class BranchSidebar extends StatefulWidget {
     required this.onUpdateCurrentBranch,
     this.onOpenInTerminal,
     this.onMergeConflicts,
+    this.tags = const [],
+    this.onShowHistory,
     this.width = 220,
   });
 
   final String repoPath;
   final List<BranchEntry> branches;
+
+  /// Newest first.
+  final List<TagEntry> tags;
+
+  /// Shows the history of [ref] (e.g. `refs/tags/v1`), called [label].
+  final void Function(String ref, String label)? onShowHistory;
 
   /// Opens a new built-in terminal tab in the repository folder. The menu
   /// item is hidden when this is null.
@@ -161,6 +171,7 @@ class _BranchSidebarState extends State<BranchSidebar> {
 
   bool _localExpanded = true;
   bool _remoteExpanded = true;
+  bool _tagsExpanded = false;
 
   /// Folder and remote nodes the user collapsed, keyed by
   /// "local:feature", "remote:origin" or "remote:origin/feature".
@@ -396,7 +407,79 @@ class _BranchSidebarState extends State<BranchSidebar> {
   }
 
   Future<void> _push(BranchEntry branch) async {
-    final result = await GitActions.push(widget.repoPath, branch.name);
+    final result = await pushBranch(
+      context,
+      widget.repoPath,
+      branch,
+      (remote) =>
+          GitActions.push(widget.repoPath, branch.name, remote: remote),
+    );
+    if (!mounted || result == null) return;
+    if (result.isSuccess) {
+      widget.onChanged();
+    } else {
+      _showError(result.error!);
+    }
+  }
+
+  Future<void> _showTagMenu(Offset position, TagEntry tag) async {
+    final overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox;
+    final action = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        position & const Size(1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        PopupMenuItem(value: 'history', child: Text(translate('history_show'))),
+        PopupMenuItem(value: 'push', child: Text(translate('tag_push'))),
+        const PopupMenuDivider(),
+        PopupMenuItem(value: 'delete', child: Text(translate('tag_delete'))),
+        PopupMenuItem(
+          value: 'delete_remote',
+          child: Text(translate('tag_delete_remote')),
+        ),
+      ],
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'history':
+        _showTagHistory(tag);
+      case 'push':
+        final remote = await chooseRemote(context, widget.repoPath);
+        if (remote == null) return;
+        final result =
+            await TagActions.push(widget.repoPath, tag.name, remote);
+        if (!mounted) return;
+        _showError(result.error ??
+            translate('tag_pushed')
+                .replaceAll('{tag}', tag.name)
+                .replaceAll('{remote}', remote));
+      case 'delete':
+        await _deleteTag(tag, null);
+      case 'delete_remote':
+        final remote = await chooseRemote(context, widget.repoPath);
+        if (remote != null && mounted) await _deleteTag(tag, remote);
+    }
+  }
+
+  void _showTagHistory(TagEntry tag) =>
+      widget.onShowHistory?.call('refs/tags/${tag.name}', tag.name);
+
+  /// Deletes [tag] here, or on [remote] when given, after confirming.
+  Future<void> _deleteTag(TagEntry tag, String? remote) async {
+    final confirmed = await confirmDanger(
+      context,
+      title: translate('tag_delete'),
+      body: translate(
+        remote == null ? 'tag_delete_body' : 'tag_delete_remote_body',
+      ).replaceAll('{tag}', tag.name).replaceAll('{remote}', remote ?? ''),
+      action: translate('bs_delete'),
+    );
+    if (!confirmed) return;
+    final result =
+        await TagActions.delete(widget.repoPath, tag.name, remote: remote);
     if (!mounted) return;
     if (result.isSuccess) {
       widget.onChanged();
@@ -501,6 +584,11 @@ class _BranchSidebarState extends State<BranchSidebar> {
       items: [
         PopupMenuItem(value: 'checkout', child: Text(translate('bs_checkout'))),
         PopupMenuItem(value: 'update', child: Text(translate('bs_update'))),
+        if (widget.onShowHistory != null)
+          PopupMenuItem(
+            value: 'history',
+            child: Text(translate('history_show')),
+          ),
         if (hasMergeItems) const PopupMenuDivider(),
         if (canMergeIn)
           PopupMenuItem(
@@ -544,7 +632,11 @@ class _BranchSidebarState extends State<BranchSidebar> {
         ),
         const PopupMenuDivider(),
         if (!branch.isRemote)
-          PopupMenuItem(value: 'push', child: Text(translate('bs_push'))),
+          PopupMenuItem(
+            value: 'push',
+            child:
+                Text(translate(branch.hasUpstream ? 'bs_push' : 'publish')),
+          ),
         PopupMenuItem(value: 'delete', child: Text(translate('bs_delete'))),
       ],
     );
@@ -558,6 +650,12 @@ class _BranchSidebarState extends State<BranchSidebar> {
         break;
       case 'push':
         await _push(branch);
+        break;
+      case 'history':
+        widget.onShowHistory!(
+          'refs/${branch.isRemote ? 'remotes' : 'heads'}/${branch.name}',
+          branch.name,
+        );
         break;
       case 'merge':
         await _merge(branch.name);
@@ -837,6 +935,12 @@ class _BranchSidebarState extends State<BranchSidebar> {
     final remoteCount =
         remotesByName.values.fold<int>(0, (sum, list) => sum + list.length);
 
+    final tags = [
+      for (final tag in widget.tags)
+        if (query.isEmpty || tag.name.toLowerCase().contains(query)) tag,
+    ];
+    // Searching opens the section only when it has a match.
+    final tagsExpanded = query.isEmpty ? _tagsExpanded : tags.isNotEmpty;
     final watching = widget.watchIntervalMinutes != null;
 
     return Container(
@@ -971,6 +1075,26 @@ class _BranchSidebarState extends State<BranchSidebar> {
                     depth: 1,
                   ),
               ],
+          ],
+          if (widget.tags.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 12, 8, 12),
+              child: Divider(height: 1, thickness: 1, color: b.line),
+            ),
+            _SectionHeader(
+              title: translate('tags'),
+              icon: Icons.sell_outlined,
+              count: tags.length,
+              expanded: tagsExpanded,
+              onToggle: () => setState(() => _tagsExpanded = !_tagsExpanded),
+            ),
+            if (tagsExpanded)
+              for (final tag in tags)
+                _TagTile(
+                  tag: tag,
+                  onTap: () => _showTagHistory(tag),
+                  onSecondaryTapDown: (pos) => _showTagMenu(pos, tag),
+                ),
           ],
         ],
       ),
@@ -1259,6 +1383,51 @@ class _BranchTile extends StatelessWidget {
                     ),
                   ],
                 ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TagTile extends StatelessWidget {
+  const _TagTile({
+    required this.tag,
+    required this.onTap,
+    required this.onSecondaryTapDown,
+  });
+
+  final TagEntry tag;
+  final VoidCallback onTap;
+  final ValueChanged<Offset> onSecondaryTapDown;
+
+  @override
+  Widget build(BuildContext context) {
+    final b = context.branchi;
+    final message = tag.message ?? '';
+    return Tooltip(
+      message: message.isEmpty ? tag.name : '${tag.name}\n$message',
+      waitDuration: const Duration(milliseconds: 800),
+      child: GestureDetector(
+        onSecondaryTapDown: (details) =>
+            onSecondaryTapDown(details.globalPosition),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(6),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(6),
+            hoverColor: b.hover,
+            splashFactory: NoSplash.splashFactory,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+              child: Text(
+                tag.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13, color: b.muted),
               ),
             ),
           ),

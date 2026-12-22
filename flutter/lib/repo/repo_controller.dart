@@ -118,7 +118,12 @@ class RepoController extends ChangeNotifier {
     return result;
   }
 
-  Future<GitActionResult> push() async {
+  /// The checked-out branch's entry, or null (detached / not loaded).
+  BranchEntry? get currentBranchEntry =>
+      _branches.where((b) => !b.isRemote && b.isHead).firstOrNull;
+
+  /// Pushes the current branch; [remote] is where to publish a new one.
+  Future<GitActionResult> push({String? remote}) async {
     if (_isPushing) return const GitActionResult.success();
     final branch = _currentBranch;
     if (branch == null) {
@@ -127,7 +132,7 @@ class RepoController extends ChangeNotifier {
     _isPushing = true;
     _notify();
     try {
-      return await GitActions.push(repoPath, branch);
+      return await GitActions.push(repoPath, branch, remote: remote);
     } finally {
       _isPushing = false;
       _notify();

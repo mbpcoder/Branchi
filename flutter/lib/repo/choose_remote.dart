@@ -1,0 +1,60 @@
+import 'package:flutter/material.dart';
+
+import '../l10n/app_locale.dart';
+import 'git_actions.dart';
+import 'models.dart';
+
+/// The remote to push to: the only one, or the one the user picks. Null
+/// when cancelled or when there is none, which is shown.
+Future<String?> chooseRemote(BuildContext context, String repo) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  void show(String text) =>
+      messenger?.showSnackBar(SnackBar(content: Text(text)));
+
+  final List<RemoteEntry> remotes;
+  try {
+    remotes = await GitActions.remotes(repo);
+  } catch (error) {
+    show('$error');
+    return null;
+  }
+  if (remotes.isEmpty) {
+    show(translate('choose_remote_none'));
+    return null;
+  }
+  if (remotes.length == 1) return remotes.single.name;
+  if (!context.mounted) return null;
+  return showDialog<String>(
+    context: context,
+    builder: (dialogContext) => SimpleDialog(
+      title: Text(translate('choose_remote_title')),
+      children: [
+        for (final remote in remotes)
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(dialogContext, remote.name),
+            child: ListTile(
+              dense: true,
+              title: Text(remote.name),
+              subtitle: Text(
+                proxyDisplayUrl(remote.url),
+                textDirection: TextDirection.ltr,
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+/// Pushes [branch] with [push], first asking for a remote when it's new
+/// and has to be published. Null when cancelled.
+Future<GitActionResult?> pushBranch(
+  BuildContext context,
+  String repo,
+  BranchEntry? branch,
+  Future<GitActionResult> Function(String? remote) push,
+) async {
+  if (branch == null || branch.hasUpstream) return push(null);
+  final remote = await chooseRemote(context, repo);
+  return remote == null ? null : push(remote);
+}

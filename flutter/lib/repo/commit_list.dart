@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/app_locale.dart';
 import '../theme/app_theme.dart';
 import 'models.dart';
 
@@ -18,9 +19,35 @@ class CommitList extends StatefulWidget {
     required this.commits,
     required this.selectedIds,
     required this.onSelect,
+    this.search = '',
+    this.onSearch,
+    this.isLoading = false,
+    this.hasMore = false,
+    this.onLoadMore,
+    this.tags = const {},
+    this.onMenu,
   });
 
+  /// What is loaded so far; [onLoadMore] is called at its end while there
+  /// is more history ([hasMore]).
   final List<CommitEntry> commits;
+  final bool hasMore;
+  final VoidCallback? onLoadMore;
+
+  /// The search [commits] are the result of. A new one is reported to
+  /// [onSearch] once typing pauses.
+  final String search;
+  final ValueChanged<String>? onSearch;
+
+  /// Whether the results of a search are on their way.
+  final bool isLoading;
+
+  /// Tag names by commit id.
+  final Map<String, List<String>> tags;
+
+  /// Right-click on a commit.
+  final void Function(CommitEntry commit, Offset position)? onMenu;
+
   final Set<String> selectedIds;
 
   /// The new selection, in [commits] order (newest first); never empty.
@@ -31,9 +58,27 @@ class CommitList extends StatefulWidget {
 }
 
 class _CommitListState extends State<CommitList> {
-  final TextEditingController _searchController = TextEditingController();
+  late final TextEditingController _searchController =
+      TextEditingController(text: widget.search);
   final ScrollController _scroll = ScrollController();
-  String _query = '';
+  Timer? _searchTimer;
+
+  void _onSearchChanged(String text) {
+    // Shows or hides the clear button.
+    setState(() {});
+    _searchTimer?.cancel();
+    _searchTimer = Timer(
+      const Duration(milliseconds: 250),
+      () => widget.onSearch?.call(text.trim()),
+    );
+  }
+
+  void _clearSearch() {
+    _searchTimer?.cancel();
+    _searchController.clear();
+    setState(() {});
+    widget.onSearch?.call('');
+  }
 
   /// Where a Shift+click range starts: the last commit clicked without
   /// Shift.
@@ -64,6 +109,7 @@ class _CommitListState extends State<CommitList> {
 
   @override
   void dispose() {
+    _searchTimer?.cancel();
     _searchController.dispose();
     _scroll.dispose();
     super.dispose();
@@ -73,7 +119,7 @@ class _CommitListState extends State<CommitList> {
   /// screen, e.g. when it was selected from line blame in the editor.
   void _revealSelected() {
     if (!mounted || !_scroll.hasClients) return;
-    final commits = _filteredCommits;
+    final commits = widget.commits;
     if (widget.selectedIds.length != 1) return;
     final selectedId = widget.selectedIds.single;
     final index = commits.indexWhere((c) => c.id == selectedId);
@@ -81,7 +127,8 @@ class _CommitListState extends State<CommitList> {
     final position = _scroll.position;
     final viewport = position.viewportDimension;
     // Every row has the same height (see prototypeItem below).
-    final rowExtent = (position.maxScrollExtent + viewport) / commits.length;
+    final rowExtent = (position.maxScrollExtent + viewport) /
+        (commits.length + (widget.hasMore ? 1 : 0));
     if (rowExtent <= 0) return;
     final top = index * rowExtent;
     final visible = top >= position.pixels &&
@@ -98,9 +145,9 @@ class _CommitListState extends State<CommitList> {
     );
   }
 
-  /// Applies a click on [commit] to the selection, given the [visible]
-  /// (search-filtered) rows a Shift+click range is taken from.
-  void _handleTap(CommitEntry commit, List<CommitEntry> visible) {
+  /// Applies a click on [commit] to the selection.
+  void _handleTap(CommitEntry commit) {
+    final visible = widget.commits;
     final keys = HardwareKeyboard.instance;
     final toggle = keys.isControlPressed || keys.isMetaPressed;
     final anchorIndex = _anchorId == null
@@ -135,20 +182,10 @@ class _CommitListState extends State<CommitList> {
     if (selection.isNotEmpty) widget.onSelect(selection);
   }
 
-  List<CommitEntry> get _filteredCommits {
-    final query = _query.trim().toLowerCase();
-    if (query.isEmpty) return widget.commits;
-    return widget.commits.where((commit) {
-      return commit.summary.toLowerCase().contains(query) ||
-          commit.id.toLowerCase().contains(query) ||
-          commit.author.toLowerCase().contains(query);
-    }).toList();
-  }
-
   @override
   Widget build(BuildContext context) {
     final b = context.branchi;
-    final commits = _filteredCommits;
+    final commits = widget.commits;
     final now = DateTime.now();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -157,27 +194,26 @@ class _CommitListState extends State<CommitList> {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           child: _SearchField(
             controller: _searchController,
-            hasQuery: _query.isNotEmpty,
-            onChanged: (value) => setState(() => _query = value),
-            onClear: () {
-              _searchController.clear();
-              setState(() => _query = '');
-            },
+            hasQuery: _searchController.text.isNotEmpty,
+            onChanged: _onSearchChanged,
+            onClear: _clearSearch,
           ),
         ),
         Expanded(
           child: commits.isEmpty
               ? Center(
-                  child: Text(
-                    widget.commits.isEmpty
-                        ? 'No commits yet'
-                        : 'No commits match your search',
-                    style: TextStyle(color: b.muted),
-                  ),
+                  child: widget.isLoading
+                      ? _spinner(b)
+                      : Text(
+                          translate(widget.search.isEmpty
+                              ? 'history_empty'
+                              : 'history_no_matches'),
+                          style: TextStyle(color: b.muted),
+                        ),
                 )
               : ListView.builder(
                   controller: _scroll,
-                  itemCount: commits.length,
+                  itemCount: commits.length + (widget.hasMore ? 1 : 0),
                   // All rows are one line of summary + one of metadata, so
                   // they share a height; this also makes scrolling to a
                   // commit exact.
@@ -188,12 +224,23 @@ class _CommitListState extends State<CommitList> {
                     onTap: () {},
                   ),
                   itemBuilder: (context, index) {
+                    if (index == commits.length) {
+                      // Built just before it scrolls into view.
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted) widget.onLoadMore?.call();
+                      });
+                      return Center(child: _spinner(b));
+                    }
                     final commit = commits[index];
                     return _CommitTile(
                       commit: commit,
                       now: now,
                       selected: widget.selectedIds.contains(commit.id),
-                      onTap: () => _handleTap(commit, commits),
+                      tags: widget.tags[commit.id] ?? const [],
+                      onTap: () => _handleTap(commit),
+                      onMenu: widget.onMenu == null
+                          ? null
+                          : (position) => widget.onMenu!(commit, position),
                     );
                   },
                 ),
@@ -202,6 +249,11 @@ class _CommitListState extends State<CommitList> {
     );
   }
 }
+
+Widget _spinner(BranchiColors b) => SizedBox.square(
+      dimension: 16,
+      child: CircularProgressIndicator(strokeWidth: 2, color: b.muted),
+    );
 
 class _SearchField extends StatelessWidget {
   const _SearchField({
@@ -238,7 +290,7 @@ class _SearchField extends StatelessWidget {
               cursorColor: b.fg,
               cursorHeight: 14,
               decoration: InputDecoration(
-                hintText: 'Search commits',
+                hintText: translate('history_search'),
                 hintStyle: TextStyle(fontSize: 13, color: b.muted),
                 isDense: true,
                 filled: false,
@@ -270,8 +322,12 @@ class _CommitTile extends StatelessWidget {
     required this.now,
     required this.selected,
     required this.onTap,
+    this.tags = const [],
+    this.onMenu,
   });
 
+  final List<String> tags;
+  final ValueChanged<Offset>? onMenu;
   final CommitEntry commit;
   final DateTime now;
   final bool selected;
@@ -285,6 +341,9 @@ class _CommitTile extends StatelessWidget {
       color: selected ? b.hover : Colors.transparent,
       child: InkWell(
         onTap: onTap,
+        onSecondaryTapUp: onMenu == null
+            ? null
+            : (details) => onMenu!(details.globalPosition),
         hoverColor: b.hover,
         splashFactory: NoSplash.splashFactory,
         child: Container(
@@ -345,6 +404,10 @@ class _CommitTile extends StatelessWidget {
                   ],
                 ),
               ),
+              if (tags.isNotEmpty) ...[
+                const SizedBox(width: 12),
+                _TagChip(tags: tags),
+              ],
               const SizedBox(width: 12),
               Padding(
                 padding: const EdgeInsets.only(top: 2),
@@ -355,6 +418,37 @@ class _CommitTile extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "v1.2" on a tagged commit, or "v1.2 +1" with several tags.
+class _TagChip extends StatelessWidget {
+  const _TagChip({required this.tags});
+
+  final List<String> tags;
+
+  @override
+  Widget build(BuildContext context) {
+    final b = context.branchi;
+    return Tooltip(
+      message: tags.join('\n'),
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 110),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        decoration: BoxDecoration(
+          border: Border.all(color: b.line),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(
+          tags.length == 1
+              ? tags.single
+              : '${tags.first} +${tags.length - 1}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 11, color: b.accent),
         ),
       ),
     );

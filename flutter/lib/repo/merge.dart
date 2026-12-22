@@ -40,11 +40,13 @@ class MergePreview {
   final bool rewritesPushed;
 }
 
-/// A merge that stopped on conflicts.
+/// A merge, rebase, revert or cherry-pick that stopped on conflicts.
 class MergeState {
   MergeState.fromJson(Map<String, dynamic> json)
       : isSquash = json['kind'] == 'squash',
         isRebase = json['kind'] == 'rebase',
+        isRevert = json['kind'] == 'revert',
+        isCherryPick = json['kind'] == 'cherry_pick',
         message = json['message'] as String,
         conflicts = (json['conflicts'] as List).cast<String>(),
         branch = json['branch'] as String?,
@@ -54,6 +56,11 @@ class MergeState {
 
   final bool isSquash;
   final bool isRebase;
+  final bool isRevert;
+  final bool isCherryPick;
+
+  /// Whether finishing it makes an ordinary commit, which needs a change.
+  bool get needsChange => isSquash || isRevert || isCherryPick;
 
   /// Rebase only: the branch being rebased, its new base, and the commit
   /// being replayed (1-based) of [total].
@@ -113,7 +120,7 @@ class MergeActions {
   }
 
   /// Runs a merge-like core call that returns an outcome, logging it.
-  static Future<MergeOutcome> _outcome(
+  static Future<MergeOutcome> outcome(
     String label,
     Map<String, dynamic> Function(GitFfi ffi) call,
   ) async {
@@ -140,13 +147,13 @@ class MergeActions {
   }
 
   static Future<MergeOutcome> rebase(String repo, String onto) =>
-      _outcome('rebase onto $onto', (ffi) => ffi.rebase(repo, onto));
+      outcome('rebase onto $onto', (ffi) => ffi.rebase(repo, onto));
 
   static Future<MergeOutcome> continueRebase(String repo, String? message) =>
-      _outcome('continue rebase', (ffi) => ffi.continueRebase(repo, message));
+      outcome('continue rebase', (ffi) => ffi.continueRebase(repo, message));
 
   static Future<MergeOutcome> skipRebaseCommit(String repo) =>
-      _outcome('skip rebase commit', (ffi) => ffi.skipRebaseCommit(repo));
+      outcome('skip rebase commit', (ffi) => ffi.skipRebaseCommit(repo));
 
   static Future<MergeState?> state(String repo) async {
     final ffi = GitFfi.instanceOrNull;
