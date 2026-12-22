@@ -20,6 +20,9 @@ class DiffHunk {
 
   final String header;
   final List<DiffLine> lines = [];
+
+  Iterable<DiffLine> get changedLines =>
+      lines.where((line) => line.kind != DiffLineKind.context);
 }
 
 /// A unified diff (`git diff` style patch) parsed into hunks.
@@ -81,9 +84,24 @@ class ParsedDiff {
 /// Renders a [ParsedDiff] as a stack of bordered, 8px-radius hunk boxes with
 /// a muted header row, a line-number gutter and tinted +/− rows.
 class UnifiedDiffView extends StatelessWidget {
-  const UnifiedDiffView({super.key, required this.diff});
+  const UnifiedDiffView({
+    super.key,
+    required this.diff,
+    this.selected = const {},
+    this.onPick,
+    this.hunkAction,
+    this.onHunk,
+  });
 
   final ParsedDiff diff;
+
+  /// Changed lines picked by clicking their numbers; see [onPick].
+  final Set<DiffLine> selected;
+  final ValueChanged<DiffLine>? onPick;
+
+  /// A button in each hunk's header, e.g. "Stage hunk".
+  final String? hunkAction;
+  final ValueChanged<DiffHunk>? onHunk;
 
   @override
   Widget build(BuildContext context) {
@@ -102,7 +120,13 @@ class UnifiedDiffView extends StatelessWidget {
         itemCount: diff.hunks.length,
         itemBuilder: (context, i) => Padding(
           padding: EdgeInsets.only(top: i == 0 ? 0 : 16),
-          child: _HunkBox(hunk: diff.hunks[i]),
+          child: _HunkBox(
+            hunk: diff.hunks[i],
+            selected: selected,
+            onPick: onPick,
+            action: hunkAction,
+            onAction: onHunk == null ? null : () => onHunk!(diff.hunks[i]),
+          ),
         ),
       ),
     );
@@ -110,9 +134,19 @@ class UnifiedDiffView extends StatelessWidget {
 }
 
 class _HunkBox extends StatelessWidget {
-  const _HunkBox({required this.hunk});
+  const _HunkBox({
+    required this.hunk,
+    required this.selected,
+    required this.onPick,
+    required this.action,
+    required this.onAction,
+  });
 
   final DiffHunk hunk;
+  final Set<DiffLine> selected;
+  final ValueChanged<DiffLine>? onPick;
+  final String? action;
+  final VoidCallback? onAction;
 
   @override
   Widget build(BuildContext context) {
@@ -140,9 +174,17 @@ class _HunkBox extends StatelessWidget {
                       color: b.hover,
                       padding: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 4),
-                      child: Text(
-                        hunk.header,
-                        style: style.copyWith(color: b.muted),
+                      child: Row(
+                        children: [
+                          if (action != null) ...[
+                            _HunkButton(label: action!, onTap: onAction),
+                            const SizedBox(width: 12),
+                          ],
+                          Text(
+                            hunk.header,
+                            style: style.copyWith(color: b.muted),
+                          ),
+                        ],
                       ),
                     ),
                     for (final line in hunk.lines) _row(b, style, line),
@@ -162,21 +204,33 @@ class _HunkBox extends StatelessWidget {
       DiffLineKind.del => ('−', b.del, b.delBg),
       DiffLineKind.context => ('', b.fg, Colors.transparent),
     };
+    final picked = selected.contains(line);
+    Widget gutter = Container(
+      width: 44,
+      padding: const EdgeInsets.only(right: 12),
+      color: picked ? b.accent : null,
+      child: Text(
+        line.number?.toString() ?? '',
+        textAlign: TextAlign.right,
+        style: style.copyWith(color: picked ? b.bg : b.muted),
+      ),
+    );
+    if (onPick != null && line.kind != DiffLineKind.context) {
+      gutter = MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => onPick!(line),
+          child: gutter,
+        ),
+      );
+    }
     return Container(
       color: bg,
       child: Row(
         children: [
-          SizedBox(
-            width: 44,
-            child: Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: Text(
-                line.number?.toString() ?? '',
-                textAlign: TextAlign.right,
-                style: style.copyWith(color: b.muted),
-              ),
-            ),
-          ),
+          // Copying the diff leaves the numbers out.
+          SelectionContainer.disabled(child: gutter),
           SizedBox(
             width: 16,
             child: Text(sign, style: style.copyWith(color: color)),
@@ -190,6 +244,38 @@ class _HunkBox extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _HunkButton extends StatelessWidget {
+  const _HunkButton({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final b = context.branchi;
+    return SelectionContainer.disabled(
+      child: Tooltip(
+        message: translate('pick_lines_hint'),
+        waitDuration: const Duration(milliseconds: 400),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(4),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                color: onTap == null ? b.off : b.accent,
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

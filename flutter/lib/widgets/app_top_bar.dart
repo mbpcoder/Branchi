@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../l10n/app_locale.dart';
 import '../models/repo_tab.dart';
+import '../repo/choose_remote.dart';
 import '../repo/file_explorer.dart';
 import '../repo/git_actions.dart';
 import '../repo/remotes_dialog.dart';
@@ -319,11 +320,11 @@ class _RemoteActions extends StatelessWidget {
 
   Future<void> _run(
     BuildContext context,
-    Future<GitActionResult> Function() action,
+    Future<GitActionResult?> Function() action,
   ) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
     final result = await action();
-    if (!result.isSuccess) {
+    if (result != null && !result.isSuccess) {
       messenger?.showSnackBar(SnackBar(content: Text(result.error!)));
     }
   }
@@ -332,6 +333,8 @@ class _RemoteActions extends StatelessWidget {
   Widget build(BuildContext context) {
     final b = context.branchi;
     final hasBranch = controller.currentBranch != null;
+    final branch = controller.currentBranchEntry;
+    final isNew = branch != null && !branch.hasUpstream;
 
     Widget label(String text, bool busy, Color color) {
       if (!busy) return Text(text);
@@ -380,12 +383,20 @@ class _RemoteActions extends StatelessWidget {
         ),
         const SizedBox(width: 8),
         Tooltip(
-          message: translate('push_tooltip'),
+          message: translate(isNew ? 'publish_tooltip' : 'push_tooltip'),
           child: FilledButton(
             onPressed: controller.isPushing || !hasBranch
                 ? null
-                : () => _run(context, controller.push),
-            child: label(translate('push'), controller.isPushing, b.bg),
+                : () => _run(
+                      context,
+                      () => pushBranch(
+                        context,
+                        controller.repoPath,
+                        branch,
+                        (remote) => controller.push(remote: remote),
+                      ),
+                    ),
+            child: label(translate(isNew ? 'publish' : 'push'), controller.isPushing, b.bg),
           ),
         ),
       ],

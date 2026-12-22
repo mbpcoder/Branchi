@@ -72,12 +72,16 @@ That is what Branchi is being built for.
 
 ## Features at a glance
 
-- History with branches, commit search and file-by-file diffs
+- The full history of any branch or tag, searchable by message, author or
+  commit id, with file-by-file diffs
+- Amend, undo, revert or cherry-pick a commit
+- Tags: create, push and delete them
 - Branches grouped into folders (`feature/`, `hotfix/`, …) and a separate
   Remote section with each remote (`origin`, `upstream`, …) on its own
 - Merge, rebase, create and delete branches from a branch's right-click
   menu; deleting a branch with unmerged commits asks a second time
-- Stage, unstage, revert and commit — or commit and push in one step
+- Stage or unstage files, hunks or single lines
+- Revert files and commit — or commit and push in one step
 - Tick exactly the files to commit, staged or not, as a list or grouped by
   directory; ignored files can be shown and committed too
 - Discard the changes of a file, a folder, the ticked files or everything;
@@ -85,7 +89,7 @@ That is what Branchi is being built for.
 - Stashes: save all or only the ticked files, preview, apply, pop, drop, or
   start a branch from one
 - Worktrees: work on several branches at once, each in its own folder and tab
-- Fetch, pull (fast-forward) and push, plus remote management
+- Fetch, pull (fast-forward) and push, publish new branches, plus remote management
 - HTTP, HTTPS or SOCKS5 proxy (e.g. `ssh -D`) for git, for all repositories or per repository
 - Auto-pull branch watcher that keeps the current branch up to date
 - Tabs for several repositories, restored on the next launch
@@ -178,10 +182,15 @@ To build it yourself, see [Building from source](#building-from-source).
 
 ### History, changes and files
 Browse the commit history next to your local and remote branches, search
-commits, and open any commit to see its diff file by file. The **Changes**
+all of it by message, author or commit id, and open any commit to see its
+diff file by file. Right-click a commit to revert or tag it, or to amend or
+undo it if it's the last one. To cherry-pick, right-click a branch or tag,
+choose **Show history**, then right-click the commit there. The **Changes**
 view stages, unstages and reverts files and commits, or commits and pushes
 in one step. Right-click a file or folder to discard its changes, or use
-**Discard all** for everything unstaged. The **Files** view is a file tree with a built-in code editor.
+**Discard all** for everything unstaged. To stage part of a file, use
+**Stage hunk** in its diff, or click line numbers (Shift+click for a range).
+The **Files** view is a file tree with a built-in code editor.
 
 ### Stashes
 **Stash…** in the Changes view puts your changes aside, all of them or only
@@ -210,7 +219,8 @@ files are changed in each; click one to open it in its own tab, or choose
 locks it or removes it.
 
 ### Pull, push and auto-pull
-Fetch, pull and push from the top bar. Pulls are fast-forward only, so your
+Fetch, pull and push from the top bar. Pushing a new branch publishes it: it
+is created on the remote and tracked from then on. Pulls are fast-forward only, so your
 branch is never rewritten behind your back. Uncommitted changes are kept;
 if an incoming change would overwrite one, the pull stops and changes
 nothing. The **branch watcher** can pull

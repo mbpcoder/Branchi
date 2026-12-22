@@ -242,15 +242,6 @@ typedef _CommitDart = Pointer<Utf8> Function(
   Pointer<Utf8> message,
 );
 
-typedef _PushNative = Pointer<Utf8> Function(
-  Pointer<Utf8> path,
-  Pointer<Utf8> name,
-);
-typedef _PushDart = Pointer<Utf8> Function(
-  Pointer<Utf8> path,
-  Pointer<Utf8> name,
-);
-
 typedef _ResolveCommitNative = Pointer<Utf8> Function(
   Pointer<Utf8> path,
   Pointer<Utf8> rev,
@@ -422,7 +413,7 @@ class GitFfi {
         ),
         _commit =
             lib.lookupFunction<_CommitNative, _CommitDart>('branchi_commit'),
-        _push = lib.lookupFunction<_PushNative, _PushDart>('branchi_push'),
+        _push = lib.lookupFunction<_Str3, _Str3>('branchi_push'),
         _resolveCommit =
             lib.lookupFunction<_ResolveCommitNative, _ResolveCommitDart>(
           'branchi_resolve_commit',
@@ -480,6 +471,17 @@ class GitFfi {
         _skipRebase = lib.lookupFunction<_Str1, _Str1>(
           'branchi_skip_rebase_commit',
         ),
+        _logPage = lib.lookupFunction<_Str2, _Str2>('branchi_log_page'),
+        _lastCommit = lib.lookupFunction<_Str1, _Str1>('branchi_last_commit'),
+        _amend = lib.lookupFunction<_Str2, _Str2>('branchi_amend'),
+        _undoCommit = lib.lookupFunction<_Str2, _Str2>('branchi_undo_commit'),
+        _revertCommit = lib.lookupFunction<_Str2, _Str2>('branchi_revert_commit'),
+        _cherryPick = lib.lookupFunction<_Str2, _Str2>('branchi_cherry_pick'),
+        _stageLines = lib.lookupFunction<_Str3, _Str3>('branchi_stage_lines'),
+        _tags = lib.lookupFunction<_Str1, _Str1>('branchi_tags'),
+        _createTag = lib.lookupFunction<_Str4, _Str4>('branchi_create_tag'),
+        _deleteTag = lib.lookupFunction<_Str3, _Str3>('branchi_delete_tag'),
+        _pushTag = lib.lookupFunction<_Str3, _Str3>('branchi_push_tag'),
         _setPruneOnFetch =
             lib.lookupFunction<_SetPruneOnFetchNative, _SetPruneOnFetchDart>(
           'branchi_set_prune_on_fetch',
@@ -548,7 +550,7 @@ class GitFfi {
   final _Strings2Flag _removeWorktree;
   final _WorkingDiffDart _workingDiff;
   final _CommitDart _commit;
-  final _PushDart _push;
+  final _Str3 _push;
   final _ResolveCommitDart _resolveCommit;
   final _ChangeStatsDart _changeStats;
   final _RemotesDart _remotes;
@@ -568,6 +570,17 @@ class GitFfi {
   final _SearchContentDart _searchContent;
   final _BlameDart _blame;
   final _SetPruneOnFetchDart _setPruneOnFetch;
+  final _Str2 _logPage;
+  final _Str1 _lastCommit;
+  final _Str2 _amend;
+  final _Str2 _undoCommit;
+  final _Str2 _revertCommit;
+  final _Str2 _cherryPick;
+  final _Str3 _stageLines;
+  final _Str1 _tags;
+  final _Str4 _createTag;
+  final _Str3 _deleteTag;
+  final _Str3 _pushTag;
   final _Str2 _mergePreview;
   final _Str4 _merge;
   final _Str1 _mergeState;
@@ -634,16 +647,10 @@ class GitFfi {
       );
 
   /// The merge waiting to be finished, or null.
-  Map<String, dynamic>? mergeState(String path) => _withStrings([path], (p) {
-        final resultPtr = _mergeState(p[0]);
-        final text = resultPtr.toDartString();
-        _freeString(resultPtr);
-        final decoded = jsonDecode(text) as Map<String, dynamic>;
-        if (decoded.containsKey('error')) {
-          throw GitFfiException(decoded['error'] as String);
-        }
-        return decoded['ok'] as Map<String, dynamic>?;
-      });
+  Map<String, dynamic>? mergeState(String path) => _withStrings(
+        [path],
+        (p) => _consumeJson(_mergeState(p[0])) as Map<String, dynamic>?,
+      );
 
   /// Aborts the merge in progress. Null on success, else the error.
   String? abortMerge(String path) =>
@@ -1077,18 +1084,76 @@ class GitFfi {
   List<dynamic> ignored(String path, String folder) =>
       _withStrings([path, folder], (p) => _consumeJsonList(_ignored(p[0], p[1])));
 
-  /// Pushes local branch [name] to its upstream remote. Returns null on
-  /// success, or an error message on failure.
-  String? push(String path, String name) {
-    final pathPtr = path.toNativeUtf8();
-    final namePtr = name.toNativeUtf8();
-    try {
-      return _consumeError(_push(pathPtr, namePtr));
-    } finally {
-      malloc.free(pathPtr);
-      malloc.free(namePtr);
-    }
-  }
+  /// Pushes local branch [name] to its upstream's remote, or publishes it
+  /// to [remote] (null for the default one) when it has no upstream.
+  /// Returns null on success, or an error message on failure.
+  String? push(String path, String name, String? remote) => _withOptional(
+        [path, name],
+        remote,
+        (p, remote) => _consumeError(_push(p[0], p[1], remote)),
+      );
+
+  /// A page of the commit log, as raw decoded JSON (`commits`, `tip`,
+  /// `next`). Throws a [GitFfiException] on failure, like the calls below
+  /// that return something.
+  Map<String, dynamic> logPage(String path, String options) =>
+      _withStrings([path, options], (p) => _consumeJsonMap(_logPage(p[0], p[1])));
+
+  /// The checked-out commit; null before the first one.
+  Map<String, dynamic>? lastCommit(String path) => _withStrings(
+        [path],
+        (p) => _consumeJson(_lastCommit(p[0])) as Map<String, dynamic>?,
+      );
+
+  /// Returns the new commit's id.
+  String amend(String path, String options) =>
+      _withStrings([path, options], (p) => _consumeJsonString(_amend(p[0], p[1])));
+
+  String? undoCommit(String path, String id) =>
+      _withStrings([path, id], (p) => _consumeError(_undoCommit(p[0], p[1])));
+
+  Map<String, dynamic> revertCommit(String path, String id) =>
+      _withStrings([path, id], (p) => _consumeJsonMap(_revertCommit(p[0], p[1])));
+
+  Map<String, dynamic> cherryPick(String path, String id) =>
+      _withStrings([path, id], (p) => _consumeJsonMap(_cherryPick(p[0], p[1])));
+
+  String? stageLines(String path, String file, String options) => _withStrings(
+        [path, file, options],
+        (p) => _consumeError(_stageLines(p[0], p[1], p[2])),
+      );
+
+  List<dynamic> tags(String path) =>
+      _withStrings([path], (p) => _consumeJsonList(_tags(p[0])));
+
+  String? createTag(String path, String name, String commitId, String message) =>
+      _withStrings(
+        [path, name, commitId, message],
+        (p) => _consumeError(_createTag(p[0], p[1], p[2], p[3])),
+      );
+
+  /// Deletes tag [name] here, or on [remote] when given.
+  String? deleteTag(String path, String name, String? remote) => _withOptional(
+        [path, name],
+        remote,
+        (p, remote) => _consumeError(_deleteTag(p[0], p[1], remote)),
+      );
+
+  String? pushTag(String path, String name, String remote) => _withStrings(
+        [path, name, remote],
+        (p) => _consumeError(_pushTag(p[0], p[1], p[2])),
+      );
+
+  /// Like [_withStrings], with one more string that may be null.
+  T _withOptional<T>(
+    List<String> strings,
+    String? optional,
+    T Function(List<Pointer<Utf8>> p, Pointer<Utf8> optional) run,
+  ) =>
+      _withStrings(
+        [...strings, ?optional],
+        (p) => run(p, optional == null ? nullptr : p.last),
+      );
 
   /// The commit id [rev] resolves to, or null if it doesn't resolve.
   /// Throws a [GitFfiException] if the repository can't be opened.
@@ -1233,6 +1298,19 @@ class GitFfi {
       throw GitFfiException(decoded['error'] as String);
     }
     return decoded['ok'] as List<dynamic>;
+  }
+
+  /// Decodes a `{"ok": ...}` / `{"error": "..."}` response, freeing the
+  /// native string in the process.
+  dynamic _consumeJson(Pointer<Utf8> resultPtr) {
+    final text = resultPtr.toDartString();
+    _freeString(resultPtr);
+
+    final decoded = jsonDecode(text) as Map<String, dynamic>;
+    if (decoded.containsKey('error')) {
+      throw GitFfiException(decoded['error'] as String);
+    }
+    return decoded['ok'];
   }
 
   /// Decodes a `{"ok": <string>}` / `{"error": "..."}` response, freeing the

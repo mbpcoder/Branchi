@@ -50,6 +50,21 @@ pub struct CommitInfo {
     pub parent_ids: Vec<String>,
 }
 
+impl CommitInfo {
+    pub(crate) fn of(commit: &git2::Commit<'_>) -> Self {
+        let author = commit.author();
+        Self {
+            id: commit.id().to_string(),
+            summary: commit.summary().unwrap_or("").to_string(),
+            author: author.name().unwrap_or("").to_string(),
+            email: author.email().unwrap_or("").to_string(),
+            time: DateTime::<Utc>::from_timestamp(commit.time().seconds(), 0)
+                .unwrap_or_else(Utc::now),
+            parent_ids: commit.parent_ids().map(|id| id.to_string()).collect(),
+        }
+    }
+}
+
 static PRUNE_ON_FETCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// Whether fetches remove remote-tracking branches that were deleted on the
@@ -93,6 +108,9 @@ pub struct BranchInfo {
     /// For a local branch: the remote branch it corresponds to - its
     /// upstream, else a same-named branch on a remote (`origin` first).
     pub remote_counterpart: Option<String>,
+    /// For a local branch: whether it tracks a remote branch. Pushing one
+    /// that doesn't publishes it.
+    pub has_upstream: bool,
     /// Commits on this local branch that its counterpart doesn't have (to
     /// push), and the reverse (to pull). 0 without a counterpart.
     pub ahead: usize,
@@ -341,20 +359,7 @@ impl GitRepo {
 
         let mut commits = Vec::with_capacity(limit);
         for oid in revwalk.take(limit) {
-            let oid = oid?;
-            let commit = self.repo.find_commit(oid)?;
-            let author = commit.author();
-            let time = DateTime::<Utc>::from_timestamp(commit.time().seconds(), 0)
-                .unwrap_or_else(Utc::now);
-
-            commits.push(CommitInfo {
-                id: oid.to_string(),
-                summary: commit.summary().unwrap_or("").to_string(),
-                author: author.name().unwrap_or("").to_string(),
-                email: author.email().unwrap_or("").to_string(),
-                time,
-                parent_ids: commit.parent_ids().map(|id| id.to_string()).collect(),
-            });
+            commits.push(CommitInfo::of(&self.repo.find_commit(oid?)?));
         }
 
         Ok(commits)
@@ -406,27 +411,35 @@ impl GitRepo {
     /// the working tree against the index (`git diff -- <path>`), with
     /// untracked files shown as fully added.
     pub fn working_file_diff(&self, path: &str, staged: bool) -> Result<String> {
+        if !staged && self.is_ignored_file(path)? {
+            return self.ignored_file_diff(path);
+        }
+        Self::diff_to_patch(&self.working_diff(path, staged)?)
+            .with_context(|| format!("failed to diff file: {path}"))
+    }
+
+    /// The uncommitted changes to `path`, as shown by
+    /// [`working_file_diff`](Self::working_file_diff).
+    pub(crate) fn working_diff(&self, path: &str, staged: bool) -> Result<Diff<'_>> {
         let mut opts = DiffOptions::new();
         opts.pathspec(path).disable_pathspec_match(true);
-
-        let diff = if staged {
+        if staged {
             // An unborn HEAD (no commits yet) diffs against the empty tree.
             let head_tree = match self.repo.head() {
                 Ok(head) => Some(head.peel_to_tree()?),
                 Err(_) => None,
             };
-            self.repo
-                .diff_tree_to_index(head_tree.as_ref(), None, Some(&mut opts))?
-        } else {
-            opts.include_untracked(true)
-                .recurse_untracked_dirs(true)
-                .show_untracked_content(true);
-            if self.is_ignored_file(path)? {
-                return self.ignored_file_diff(path);
-            }
-            self.repo.diff_index_to_workdir(None, Some(&mut opts))?
-        };
+            return Ok(self
+                .repo
+                .diff_tree_to_index(head_tree.as_ref(), None, Some(&mut opts))?);
+        }
+        opts.include_untracked(true)
+            .recurse_untracked_dirs(true)
+            .show_untracked_content(true);
+        Ok(self.repo.diff_index_to_workdir(None, Some(&mut opts))?)
+    }
 
+    pub(crate) fn diff_to_patch(diff: &Diff<'_>) -> Result<String> {
         let mut patch = String::new();
         diff.print(git2::DiffFormat::Patch, |_delta, _hunk, line| {
             if matches!(line.origin(), '+' | '-' | ' ') {
@@ -434,8 +447,7 @@ impl GitRepo {
             }
             patch.push_str(&String::from_utf8_lossy(line.content()));
             true
-        })
-        .with_context(|| format!("failed to diff file: {path}"))?;
+        })?;
         Ok(patch)
     }
 
@@ -657,6 +669,7 @@ impl GitRepo {
             };
 
             result.push(BranchInfo {
+                has_upstream: !is_remote && branch.upstream().is_ok(),
                 name,
                 is_head,
                 is_remote,
@@ -880,9 +893,10 @@ impl GitRepo {
     /// Unstage a file (equivalent to `git reset <path>`), leaving the
     /// working tree unchanged.
     pub fn unstage(&self, path: impl AsRef<Path>) -> Result<()> {
-        let head = self.repo.head()?.peel_to_commit()?;
+        // Without any commit yet, unstaging removes the file from the index.
+        let head = self.repo.head().ok().and_then(|h| h.peel_to_commit().ok());
         self.repo
-            .reset_default(Some(head.as_object()), [path.as_ref()])?;
+            .reset_default(head.as_ref().map(|h| h.as_object()), [path.as_ref()])?;
         Ok(())
     }
 
@@ -994,38 +1008,11 @@ impl GitRepo {
             .find_branch(remote_branch, git2::BranchType::Remote)
             .with_context(|| format!("remote branch not found: {remote_branch}"))?;
         let (remote_name, branch_name) = self.split_remote_branch(remote_branch)?;
-        let mut remote = self
-            .repo
-            .find_remote(&remote_name)
-            .with_context(|| format!("remote not found: {remote_name}"))?;
-
-        let proxy = self.proxy_for(&remote, true)?;
-        let rejected = std::cell::RefCell::new(None::<String>);
-        let mut callbacks = git2::RemoteCallbacks::new();
-        callbacks.credentials(|url, username, allowed| {
-            self.credentials_callback(url, username, allowed)
-        });
-        // A refused ref (e.g. a protected branch) isn't an error from
-        // `push` itself; it's only reported here.
-        callbacks.push_update_reference(|_refname, status| {
-            if let Some(message) = status {
-                *rejected.borrow_mut() = Some(message.to_string());
-            }
-            Ok(())
-        });
-        let mut push_options = git2::PushOptions::new();
-        push_options.remote_callbacks(callbacks);
-        push_options.proxy_options(proxy.options());
-
-        let refspec = format!(":refs/heads/{branch_name}");
-        remote
-            .push(&[refspec.as_str()], Some(&mut push_options))
-            .with_context(|| format!("failed to delete {branch_name} on {remote_name}"))
-            .map_err(|e| proxy.explain(e))?;
-        drop(push_options);
-        if let Some(message) = rejected.into_inner() {
-            anyhow::bail!("{remote_name} refused to delete {branch_name}: {message}");
-        }
+        self.push_refspec(
+            &remote_name,
+            &format!(":refs/heads/{branch_name}"),
+            &format!("delete {branch_name}"),
+        )?;
 
         // The push usually drops the tracking ref already.
         if let Ok(mut tracking) = self
@@ -1213,53 +1200,100 @@ impl GitRepo {
         Ok(())
     }
 
-    /// Pushes local branch `name` to its upstream remote. Fails if the
-    /// branch has no upstream configured.
-    pub fn push(&self, name: &str) -> Result<()> {
+    /// Pushes local branch `name` to its upstream's remote. A branch without
+    /// an upstream is published: pushed under its own name to `remote` (or
+    /// the default one, see [`publish_remote`](Self::publish_remote)), which
+    /// it tracks from then on.
+    pub fn push(&self, name: &str, remote: Option<&str>) -> Result<()> {
         let branch = self
             .repo
             .find_branch(name, git2::BranchType::Local)
             .with_context(|| format!("local branch not found: {name}"))?;
-        let upstream = branch
-            .upstream()
-            .with_context(|| format!("branch '{name}' has no upstream to push to"))?;
-        let upstream_name = upstream
-            .name()?
-            .context("upstream branch has no name")?
-            .to_string();
-        let remote_name = upstream_name
-            .split('/')
-            .next()
-            .filter(|s| !s.is_empty())
-            .with_context(|| format!("invalid upstream branch name: {upstream_name}"))?
-            .to_string();
-
         let refname = branch
             .get()
             .name()
             .context("branch reference has no name")?
             .to_string();
+        let upstream = match self.upstream_name(name) {
+            Some(upstream) => Some(self.split_remote_branch(&upstream)?.0),
+            None => None,
+        };
+        let publish = upstream.is_none();
+        let remote = match (upstream, remote) {
+            (Some(remote), _) => remote,
+            (None, Some(remote)) => remote.to_string(),
+            (None, None) => self.publish_remote()?,
+        };
 
+        self.push_refspec(
+            &remote,
+            &format!("{refname}:{refname}"),
+            &format!("push branch: {name}"),
+        )?;
+
+        if publish {
+            // Written directly: `set_upstream` needs a tracking ref, which a
+            // remote that fetches only some branches doesn't create.
+            let mut config = self.local_config()?;
+            config.set_str(&format!("branch.{name}.remote"), &remote)?;
+            config.set_str(&format!("branch.{name}.merge"), &refname)?;
+        }
+        Ok(())
+    }
+
+    /// The remote branch local branch `name` tracks, e.g. `origin/main`.
+    pub(crate) fn upstream_name(&self, name: &str) -> Option<String> {
+        let branch = self.repo.find_branch(name, git2::BranchType::Local).ok()?;
+        let upstream = branch.upstream().ok()?;
+        upstream.name().ok().flatten().map(str::to_string)
+    }
+
+    /// Where a new branch is published by default: `origin`, else the only
+    /// remote there is.
+    fn publish_remote(&self) -> Result<String> {
+        let remotes = self.repo.remotes()?;
+        let names: Vec<&str> = remotes.iter().flatten().collect();
+        match names.as_slice() {
+            [] => anyhow::bail!("There is no remote to push to. Add one first."),
+            [only] => Ok(only.to_string()),
+            _ if names.contains(&"origin") => Ok("origin".to_string()),
+            _ => anyhow::bail!("Choose which remote to push to."),
+        }
+    }
+
+    /// Pushes one `refspec` to `remote_name`. `what` completes "failed to …"
+    /// in errors. Unlike a bare `Remote::push`, a ref the server refuses
+    /// (e.g. a protected branch) is an error too.
+    pub(crate) fn push_refspec(&self, remote_name: &str, refspec: &str, what: &str) -> Result<()> {
         let mut remote = self
             .repo
-            .find_remote(&remote_name)
+            .find_remote(remote_name)
             .with_context(|| format!("remote not found: {remote_name}"))?;
 
         let proxy = self.proxy_for(&remote, true)?;
+        let rejected = std::cell::RefCell::new(None::<String>);
         let mut callbacks = git2::RemoteCallbacks::new();
         callbacks.credentials(|url, username, allowed| {
             self.credentials_callback(url, username, allowed)
         });
-
+        callbacks.push_update_reference(|_refname, status| {
+            if let Some(message) = status {
+                *rejected.borrow_mut() = Some(message.to_string());
+            }
+            Ok(())
+        });
         let mut push_options = git2::PushOptions::new();
         push_options.remote_callbacks(callbacks);
         push_options.proxy_options(proxy.options());
 
-        let refspec = format!("{refname}:{refname}");
         remote
-            .push(&[refspec.as_str()], Some(&mut push_options))
-            .with_context(|| format!("failed to push branch: {name}"))
+            .push(&[refspec], Some(&mut push_options))
+            .with_context(|| format!("failed to {what}"))
             .map_err(|e| proxy.explain(e))?;
+        drop(push_options);
+        if let Some(message) = rejected.into_inner() {
+            anyhow::bail!("{remote_name} refused to {what}: {message}");
+        }
         Ok(())
     }
 
@@ -1379,10 +1413,13 @@ impl GitRepo {
         let parent = self.repo.head().ok().and_then(|h| h.peel_to_commit().ok());
         let merged = self.merge_head()?;
         let parents: Vec<&git2::Commit> = parent.iter().chain(merged.iter()).collect();
+        // Finishing a cherry-pick: the commit keeps its author.
+        let picked = self.cherry_pick_head()?;
+        let author = picked.as_ref().map(|c| c.author());
 
         let oid = self.repo.commit(
             Some("HEAD"),
-            &signature,
+            author.as_ref().unwrap_or(&signature),
             &signature,
             message,
             &tree,
@@ -1416,26 +1453,8 @@ impl GitRepo {
             anyhow::bail!("Finish the merge or rebase in progress first.");
         }
 
-        let mut paths = staged.to_vec();
-        for path in worktree {
-            paths.extend(self.add_to_index(&mut index, path)?);
-        }
-
-        // The commit's tree: HEAD with just these paths taken from the index.
         let parent = self.repo.head().ok().and_then(|h| h.peel_to_commit().ok());
-        let mut selected = git2::Index::new()?;
-        if let Some(parent) = &parent {
-            selected.read_tree(&parent.tree()?)?;
-        }
-        for path in &paths {
-            match index.get_path(Path::new(path), 0) {
-                Some(entry) => selected.add(&entry)?,
-                None => {
-                    optional(selected.remove(Path::new(path), 0))?;
-                }
-            }
-        }
-        let tree = self.repo.find_tree(selected.write_tree_to(&self.repo)?)?;
+        let tree = self.selected_tree(&mut index, parent.as_ref(), staged, worktree)?;
         let unchanged = match &parent {
             Some(parent) => parent.tree_id() == tree.id(),
             None => tree.is_empty(),
@@ -1455,6 +1474,35 @@ impl GitRepo {
             &parents,
         )?;
         Ok(oid.to_string())
+    }
+
+    /// The tree of `parent` with just the given files taken from `index`,
+    /// after recording the working-tree version of `worktree` in it. The
+    /// caller writes `index`.
+    pub(crate) fn selected_tree(
+        &self,
+        index: &mut git2::Index,
+        parent: Option<&git2::Commit<'_>>,
+        staged: &[String],
+        worktree: &[String],
+    ) -> Result<git2::Tree<'_>> {
+        let mut paths = staged.to_vec();
+        for path in worktree {
+            paths.extend(self.add_to_index(index, path)?);
+        }
+        let mut selected = git2::Index::new()?;
+        if let Some(parent) = parent {
+            selected.read_tree(&parent.tree()?)?;
+        }
+        for path in &paths {
+            match index.get_path(Path::new(path), 0) {
+                Some(entry) => selected.add(&entry)?,
+                None => {
+                    optional(selected.remove(Path::new(path), 0))?;
+                }
+            }
+        }
+        Ok(self.repo.find_tree(selected.write_tree_to(&self.repo)?)?)
     }
 
     /// Commits reachable from HEAD whose author date is in
@@ -2446,7 +2494,8 @@ mod tests {
         let repo = GitRepo::init(dir.path()).unwrap();
         write_file(dir.path(), "a.txt", "one");
         repo.stage("a.txt").unwrap();
-        repo.commit("init", "Test User", "test@example.com").unwrap();
+        repo.commit("init", "Test User", "test@example.com")
+            .unwrap();
         let head = repo.repo.head().unwrap().name().unwrap().to_string();
         let main = head.trim_start_matches("refs/heads/").to_string();
 
@@ -2455,7 +2504,8 @@ mod tests {
         repo.checkout_branch("develop").unwrap();
         write_file(dir.path(), "b.txt", "two");
         repo.stage("b.txt").unwrap();
-        repo.commit("on develop", "Test User", "test@example.com").unwrap();
+        repo.commit("on develop", "Test User", "test@example.com")
+            .unwrap();
         let develop_tip = repo.repo.head().unwrap().target().unwrap();
         repo.checkout_branch(&main).unwrap();
 
@@ -2465,7 +2515,10 @@ mod tests {
             .find_branch("feature/x", git2::BranchType::Local)
             .unwrap();
         assert_eq!(created.get().target().unwrap(), develop_tip);
-        assert!(created.upstream().is_err(), "a local start point isn't tracked");
+        assert!(
+            created.upstream().is_err(),
+            "a local start point isn't tracked"
+        );
         // Still on the original branch, with its files untouched.
         assert_eq!(repo.repo.head().unwrap().name().unwrap(), head);
         assert!(!dir.path().join("b.txt").exists());
@@ -2477,7 +2530,8 @@ mod tests {
         let repo = GitRepo::init(dir.path()).unwrap();
         write_file(dir.path(), "a.txt", "one");
         repo.stage("a.txt").unwrap();
-        repo.commit("init", "Test User", "test@example.com").unwrap();
+        repo.commit("init", "Test User", "test@example.com")
+            .unwrap();
 
         repo.create_branch("feature", None).unwrap();
         let before = repo
@@ -2488,7 +2542,8 @@ mod tests {
             .target();
         write_file(dir.path(), "b.txt", "two");
         repo.stage("b.txt").unwrap();
-        repo.commit("second", "Test User", "test@example.com").unwrap();
+        repo.commit("second", "Test User", "test@example.com")
+            .unwrap();
 
         assert!(repo.create_branch("feature", None).is_err());
         let after = repo
@@ -2507,15 +2562,18 @@ mod tests {
         let repo = GitRepo::init(dir.path()).unwrap();
         write_file(dir.path(), "a.txt", "one");
         repo.stage("a.txt").unwrap();
-        repo.commit("init", "Test User", "test@example.com").unwrap();
+        repo.commit("init", "Test User", "test@example.com")
+            .unwrap();
         let main = repo.repo.head().unwrap().name().unwrap().to_string();
 
         repo.create_branch("other", None).unwrap();
         repo.checkout_branch("other").unwrap();
         write_file(dir.path(), "a.txt", "changed on other");
         repo.stage("a.txt").unwrap();
-        repo.commit("edit a", "Test User", "test@example.com").unwrap();
-        repo.checkout_branch(main.trim_start_matches("refs/heads/")).unwrap();
+        repo.commit("edit a", "Test User", "test@example.com")
+            .unwrap();
+        repo.checkout_branch(main.trim_start_matches("refs/heads/"))
+            .unwrap();
 
         // An uncommitted edit to a file the other branch changes.
         write_file(dir.path(), "a.txt", "my unsaved work");
@@ -2533,7 +2591,8 @@ mod tests {
         let repo = GitRepo::init(dir.path()).unwrap();
         write_file(dir.path(), "a.txt", "one");
         repo.stage("a.txt").unwrap();
-        repo.commit("init", "Test User", "test@example.com").unwrap();
+        repo.commit("init", "Test User", "test@example.com")
+            .unwrap();
         let head = repo.repo.head().unwrap().name().unwrap().to_string();
 
         assert!(repo
@@ -2544,12 +2603,18 @@ mod tests {
 
     /// A bare "server" repo with `master` and `feature`, and a clone of
     /// it. (libgit2 only pushes to bare repos over the local transport.)
-    fn remote_with_feature() -> (tempfile::TempDir, git2::Repository, tempfile::TempDir, GitRepo) {
+    fn remote_with_feature() -> (
+        tempfile::TempDir,
+        git2::Repository,
+        tempfile::TempDir,
+        GitRepo,
+    ) {
         let seed_dir = tempfile::tempdir().unwrap();
         let seed = GitRepo::init(seed_dir.path()).unwrap();
         write_file(seed_dir.path(), "a.txt", "one");
         seed.stage("a.txt").unwrap();
-        seed.commit("init", "Test User", "test@example.com").unwrap();
+        seed.commit("init", "Test User", "test@example.com")
+            .unwrap();
         {
             let head = seed.repo.head().unwrap().peel_to_commit().unwrap();
             seed.repo.branch("feature", &head, false).unwrap();
@@ -2562,7 +2627,10 @@ mod tests {
                 .remote("server", server_dir.path().to_str().unwrap())
                 .unwrap();
             push.push(
-                &["refs/heads/master:refs/heads/master", "refs/heads/feature:refs/heads/feature"],
+                &[
+                    "refs/heads/master:refs/heads/master",
+                    "refs/heads/feature:refs/heads/feature",
+                ],
                 None,
             )
             .unwrap();
@@ -2575,17 +2643,74 @@ mod tests {
     }
 
     #[test]
+    fn push_publishes_a_branch_without_upstream() {
+        let (_sd, server, local_dir, local_repo) = remote_with_feature();
+        local_repo.create_branch("topic/new", None).unwrap();
+        local_repo.checkout_branch("topic/new").unwrap();
+        write_file(local_dir.path(), "b.txt", "b");
+        local_repo.stage("b.txt").unwrap();
+        commit_all(&local_repo, "b");
+        local_repo.push("topic/new", None).unwrap();
+        let tip = local_repo.repo.head().unwrap().target();
+        let pushed = || server.refname_to_id("refs/heads/topic/new").ok();
+        assert_eq!(pushed(), tip);
+        assert_eq!(
+            local_repo.upstream_name("topic/new").as_deref(),
+            Some("origin/topic/new")
+        );
+
+        // From now on it's an ordinary push.
+        commit_all(&local_repo, "c");
+        local_repo.push("topic/new", None).unwrap();
+        assert_eq!(pushed(), local_repo.repo.head().unwrap().target());
+    }
+
+    #[test]
+    fn push_without_upstream_needs_a_clear_remote() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        commit_all(&repo, "init");
+        let branch = current_branch(&repo);
+        assert!(repo.push(&branch, None).is_err());
+
+        let server_dir = tempfile::tempdir().unwrap();
+        let server = git2::Repository::init_bare(server_dir.path()).unwrap();
+        repo.add_remote("one", server_dir.path().to_str().unwrap())
+            .unwrap();
+        repo.add_remote("two", "/nowhere").unwrap();
+        assert!(repo.push(&branch, None).is_err());
+        repo.push(&branch, Some("one")).unwrap();
+        assert!(server
+            .find_reference(&format!("refs/heads/{branch}"))
+            .is_ok());
+    }
+
+    #[test]
+    fn unstage_works_before_the_first_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        write_file(dir.path(), "a.txt", "a");
+        repo.stage("a.txt").unwrap();
+        repo.unstage("a.txt").unwrap();
+        assert!(repo.status().unwrap()[0].staged.is_none());
+    }
+
+    #[test]
     fn delete_remote_branch_deletes_it_on_the_server() {
         let (_sd, server, _ld, local_repo) = remote_with_feature();
         local_repo.delete_branch("origin/feature", true).unwrap();
 
-        assert!(server.find_branch("feature", git2::BranchType::Local).is_err());
+        assert!(server
+            .find_branch("feature", git2::BranchType::Local)
+            .is_err());
         assert!(local_repo
             .repo
             .find_branch("origin/feature", git2::BranchType::Remote)
             .is_err());
         // Other branches are untouched, there and here.
-        assert!(server.find_branch("master", git2::BranchType::Local).is_ok());
+        assert!(server
+            .find_branch("master", git2::BranchType::Local)
+            .is_ok());
         assert!(local_repo
             .repo
             .find_branch("origin/master", git2::BranchType::Remote)
@@ -2611,7 +2736,9 @@ mod tests {
         let (_sd, server, _ld, local_repo) = remote_with_feature();
         assert!(local_repo.delete_branch("origin/nope", true).is_err());
         assert!(local_repo.delete_branch("feature", true).is_err());
-        assert!(server.find_branch("feature", git2::BranchType::Local).is_ok());
+        assert!(server
+            .find_branch("feature", git2::BranchType::Local)
+            .is_ok());
     }
 
     #[test]
@@ -2620,7 +2747,8 @@ mod tests {
         let repo = GitRepo::init(dir.path()).unwrap();
         write_file(dir.path(), "a.txt", "one");
         repo.stage("a.txt").unwrap();
-        repo.commit("init", "Test User", "test@example.com").unwrap();
+        repo.commit("init", "Test User", "test@example.com")
+            .unwrap();
         let main = repo.repo.head().unwrap().shorthand().unwrap().to_string();
 
         repo.create_branch("feature", None).unwrap();
@@ -2636,13 +2764,23 @@ mod tests {
                 .unwrap();
         }
         repo.checkout_branch(&main).unwrap();
-        assert_eq!(repo.unmerged_commits("feature", Some(&main)).unwrap().commits, 2);
+        assert_eq!(
+            repo.unmerged_commits("feature", Some(&main))
+                .unwrap()
+                .commits,
+            2
+        );
         // Default base (local main/master here).
         assert_eq!(repo.unmerged_commits("feature", None).unwrap().commits, 2);
 
         // Once another branch holds them, comparing with that is clean.
         repo.create_branch("keep", Some("feature")).unwrap();
-        assert_eq!(repo.unmerged_commits("feature", Some("keep")).unwrap().commits, 0);
+        assert_eq!(
+            repo.unmerged_commits("feature", Some("keep"))
+                .unwrap()
+                .commits,
+            0
+        );
     }
 
     #[test]
@@ -3137,14 +3275,18 @@ mod tests {
         write_file(remote_dir.path(), "b.txt", "bee\n");
         remote.stage("a.txt").unwrap();
         remote.stage("b.txt").unwrap();
-        remote.commit("init", "Test User", "test@example.com").unwrap();
+        remote
+            .commit("init", "Test User", "test@example.com")
+            .unwrap();
         let local_dir = tempfile::tempdir().unwrap();
         let local = GitRepo::clone(remote_dir.path().to_str().unwrap(), local_dir.path()).unwrap();
         write_file(remote_dir.path(), "a.txt", "one\ntwo\n");
         write_file(remote_dir.path(), "new.txt", "new\n");
         remote.stage("a.txt").unwrap();
         remote.stage("new.txt").unwrap();
-        remote.commit("upstream", "Test User", "test@example.com").unwrap();
+        remote
+            .commit("upstream", "Test User", "test@example.com")
+            .unwrap();
         (remote_dir, remote, local_dir, local)
     }
 
@@ -3171,7 +3313,10 @@ mod tests {
         assert_eq!(read("notes.md"), "staged\n", "staged file kept");
         assert_eq!(read("scratch.txt"), "untracked\n", "untracked file kept");
         let index = local.repo.index().unwrap();
-        assert!(index.get_path(Path::new("notes.md"), 0).is_some(), "still staged");
+        assert!(
+            index.get_path(Path::new("notes.md"), 0).is_some(),
+            "still staged"
+        );
         assert_eq!(
             local.repo.head().unwrap().target(),
             remote.repo.head().unwrap().target()
@@ -3192,7 +3337,11 @@ mod tests {
             "my conflicting edit\n"
         );
         assert!(!dir.join("new.txt").exists());
-        assert_eq!(local.repo.head().unwrap().target(), before, "branch not moved");
+        assert_eq!(
+            local.repo.head().unwrap().target(),
+            before,
+            "branch not moved"
+        );
     }
 
     #[test]
@@ -3290,7 +3439,14 @@ mod tests {
         assert_eq!(proxy.url.as_deref(), Some("http://proxy.example:8080"));
 
         // An invalid address leaves the current one alone.
-        for bad in ["", "socks4://localhost:1080", "socks5://localhost:x", "http://", ":8080", "a b"] {
+        for bad in [
+            "",
+            "socks4://localhost:1080",
+            "socks5://localhost:x",
+            "http://",
+            ":8080",
+            "a b",
+        ] {
             assert!(repo.set_proxy(ProxyMode::Custom, bad).is_err(), "{bad}");
         }
         assert_eq!(repo.proxy().unwrap(), proxy);

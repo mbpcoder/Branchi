@@ -103,6 +103,29 @@ class GitActions {
         .toList();
   }
 
+  /// A page of the commit log, newest first: from [rev] (null for HEAD),
+  /// only commits matching [search], passing over the first [skip].
+  static Future<LogPage> logPage(
+    String path, {
+    String? rev,
+    String search = '',
+    int skip = 0,
+    required int limit,
+  }) async {
+    final ffi = GitFfi.instanceOrNull;
+    if (ffi == null) throw StateError(_missingLibraryErrorWithPaths());
+
+    final options = jsonEncode({
+      'rev': rev,
+      'search': search,
+      'skip': skip,
+      'limit': limit,
+    });
+    return LogPage.fromJson(
+      await Isolate.run(() => ffi.logPage(path, options)),
+    );
+  }
+
   /// The Report section's data for [period]: its commits with line
   /// counts, the previous period's commit count, every author's span and
   /// the local branches compared with the base branch. Runs on a
@@ -488,15 +511,42 @@ class GitActions {
         : GitActionResult.failure(error);
   }
 
-  /// Pushes local branch [name] to its upstream remote.
-  static Future<GitActionResult> push(String path, String name) async {
+  /// Runs a core call that returns an error or null, off the UI thread, and
+  /// logs it in Activity as [label].
+  static Future<GitActionResult> run(
+    String label,
+    String? Function(GitFfi ffi) call,
+  ) async {
+    final ffi = GitFfi.instanceOrNull;
+    if (ffi == null) return const GitActionResult.failure(_missingLibraryError);
+
+    final error = await Isolate.run(() {
+      try {
+        return call(ffi);
+      } on GitFfiException catch (e) {
+        return e.message;
+      }
+    });
+    ActionLog.instance.record(label, success: error == null, detail: error);
+    return error == null
+        ? const GitActionResult.success()
+        : GitActionResult.failure(error);
+  }
+
+  /// Pushes local branch [name] to its upstream's remote. Without an
+  /// upstream it's published to [remote], or the default one when null.
+  static Future<GitActionResult> push(
+    String path,
+    String name, {
+    String? remote,
+  }) async {
     final ffi = GitFfi.instanceOrNull;
     if (ffi == null) return const GitActionResult.failure(_missingLibraryError);
 
     // Counted before pushing: what the upstream doesn't have yet.
     final (error, stats) = await Isolate.run(() {
       final stats = _tryStats(ffi, path, '$name@{upstream}', 'refs/heads/$name');
-      return (ffi.push(path, name), stats);
+      return (ffi.push(path, name, remote), stats);
     });
     ActionLog.instance.record(
       'push $name',

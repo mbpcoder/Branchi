@@ -76,6 +76,8 @@ pub enum MergeKind {
     Merge,
     Squash,
     Rebase,
+    Revert,
+    CherryPick,
 }
 
 /// A merge that stopped on conflicts and waits to be finished or aborted.
@@ -260,6 +262,10 @@ impl GitRepo {
         let dir = self.repo.path();
         let kind = if self.repo.state() == git2::RepositoryState::Merge {
             MergeKind::Merge
+        } else if self.repo.state() == git2::RepositoryState::Revert {
+            MergeKind::Revert
+        } else if self.repo.state() == git2::RepositoryState::CherryPick {
+            MergeKind::CherryPick
         } else if dir.join(SQUASH_MSG).exists() {
             MergeKind::Squash
         } else {
@@ -286,8 +292,21 @@ impl GitRepo {
         if self.repo.state() != git2::RepositoryState::Merge {
             return Ok(None);
         }
-        // The first line of .git/MERGE_HEAD (one line per merged commit).
-        let text = std::fs::read_to_string(self.repo.path().join("MERGE_HEAD")).unwrap_or_default();
+        // One line per merged commit; the first is enough.
+        self.commit_in_file("MERGE_HEAD")
+    }
+
+    /// The commit being applied, while a cherry-pick is in progress.
+    pub(crate) fn cherry_pick_head(&self) -> Result<Option<git2::Commit<'_>>> {
+        if self.repo.state() != git2::RepositoryState::CherryPick {
+            return Ok(None);
+        }
+        self.commit_in_file("CHERRY_PICK_HEAD")
+    }
+
+    /// The commit named on the first line of `.git/<name>`.
+    fn commit_in_file(&self, name: &str) -> Result<Option<git2::Commit<'_>>> {
+        let text = std::fs::read_to_string(self.repo.path().join(name)).unwrap_or_default();
         let found = text
             .lines()
             .next()
@@ -298,9 +317,15 @@ impl GitRepo {
         })
     }
 
-    /// Forgets an in-progress merge or squash (after it was committed).
+    /// Forgets an in-progress merge, squash, revert or cherry-pick (after it
+    /// was committed).
     pub(crate) fn clear_merge_state(&self) -> Result<()> {
-        if self.repo.state() == git2::RepositoryState::Merge {
+        if matches!(
+            self.repo.state(),
+            git2::RepositoryState::Merge
+                | git2::RepositoryState::Revert
+                | git2::RepositoryState::CherryPick
+        ) {
             self.repo.cleanup_state()?;
         }
         let squash = self.repo.path().join(SQUASH_MSG);
@@ -316,8 +341,12 @@ impl GitRepo {
         if self.is_rebasing() {
             return self.abort_rebase();
         }
-        if self.merge_state()?.is_none() {
-            bail!("No merge in progress.");
+        match self.merge_state()? {
+            None => bail!("No merge in progress."),
+            Some(state) if matches!(state.kind, MergeKind::Revert | MergeKind::CherryPick) => {
+                return self.abort_apply();
+            }
+            Some(_) => {}
         }
         let head = self.repo.head()?.peel_to_commit()?;
         self.repo

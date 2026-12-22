@@ -536,17 +536,22 @@ pub unsafe extern "C" fn branchi_ignored(
     result_to_json_c_string(GitRepo::open(&path).and_then(|repo| repo.ignored(&folder)))
 }
 
-/// Pushes local branch `name` to its upstream remote in the repository at
-/// `path`.
+/// Pushes local branch `name` to its upstream's remote. Without an upstream
+/// it is published to `remote`, or to the default remote when that is null.
 ///
 /// # Safety
 /// `path` and `name` must be valid, NUL-terminated UTF-8 C strings that
-/// outlive the call.
+/// outlive the call; `remote` must be one too, or null.
 #[no_mangle]
-pub unsafe extern "C" fn branchi_push(path: *const c_char, name: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn branchi_push(
+    path: *const c_char,
+    name: *const c_char,
+    remote: *const c_char,
+) -> *mut c_char {
     let path = c_str_to_string(path);
     let name = c_str_to_string(name);
-    let result = GitRepo::open(&path).and_then(|repo| repo.push(&name));
+    let remote = (!remote.is_null()).then(|| c_str_to_string(remote));
+    let result = GitRepo::open(&path).and_then(|repo| repo.push(&name, remote.as_deref()));
     result_to_c_string(result)
 }
 
@@ -1024,10 +1029,7 @@ pub unsafe extern "C" fn branchi_stash_apply(
 /// # Safety
 /// All arguments must be valid, NUL-terminated UTF-8 C strings.
 #[no_mangle]
-pub unsafe extern "C" fn branchi_stash_drop(
-    path: *const c_char,
-    id: *const c_char,
-) -> *mut c_char {
+pub unsafe extern "C" fn branchi_stash_drop(path: *const c_char, id: *const c_char) -> *mut c_char {
     let path = c_str_to_string(path);
     let id = c_str_to_string(id);
     result_to_c_string(GitRepo::open(&path).and_then(|mut repo| repo.stash_drop(&id)))
@@ -1109,4 +1111,185 @@ pub unsafe extern "C" fn branchi_remove_worktree(
     let folder = c_str_to_string(folder);
     let result = GitRepo::open(&path).and_then(|repo| repo.remove_worktree(&folder, force));
     result_to_c_string(result)
+}
+
+fn parse_json<T: serde::de::DeserializeOwned>(json: &str) -> anyhow::Result<T> {
+    Ok(serde_json::from_str(json)?)
+}
+
+/// A page of the commit log, as `{"ok": LogPage}`. `options` is a JSON
+/// `LogQuery`.
+///
+/// # Safety
+/// `path`, `options` must be valid, NUL-terminated UTF-8 C
+/// strings that outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_log_page(
+    path: *const c_char,
+    options: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let options = c_str_to_string(options);
+    result_to_json_c_string(
+        parse_json(&options).and_then(|options| GitRepo::open(&path)?.log_page(&options)),
+    )
+}
+
+/// The checked-out commit, as `{"ok": LastCommit | null}`.
+///
+/// # Safety
+/// `path` must be valid, NUL-terminated UTF-8 C
+/// strings that outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_last_commit(path: *const c_char) -> *mut c_char {
+    let path = c_str_to_string(path);
+    result_to_json_c_string(GitRepo::open(&path).and_then(|repo| repo.last_commit()))
+}
+
+/// Amends the last commit; `options` is JSON `AmendOptions`. Returns the
+/// new commit's id as `{"ok": "<id>"}`.
+///
+/// # Safety
+/// `path`, `options` must be valid, NUL-terminated UTF-8 C
+/// strings that outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_amend(path: *const c_char, options: *const c_char) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let options = c_str_to_string(options);
+    result_to_json_c_string(
+        parse_json(&options).and_then(|options| GitRepo::open(&path)?.amend(&options)),
+    )
+}
+
+/// Takes back the last commit, which must be `id`, keeping its changes.
+///
+/// # Safety
+/// `path`, `id` must be valid, NUL-terminated UTF-8 C
+/// strings that outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_undo_commit(
+    path: *const c_char,
+    id: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let id = c_str_to_string(id);
+    result_to_c_string(GitRepo::open(&path).and_then(|repo| repo.undo_commit(&id)))
+}
+
+/// Reverts commit `id`; returns `{"ok": MergeOutcome}`.
+///
+/// # Safety
+/// `path`, `id` must be valid, NUL-terminated UTF-8 C
+/// strings that outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_revert_commit(
+    path: *const c_char,
+    id: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let id = c_str_to_string(id);
+    result_to_json_c_string(GitRepo::open(&path).and_then(|repo| repo.revert_commit(&id)))
+}
+
+/// Cherry-picks commit `id`; returns `{"ok": MergeOutcome}`.
+///
+/// # Safety
+/// `path`, `id` must be valid, NUL-terminated UTF-8 C
+/// strings that outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_cherry_pick(
+    path: *const c_char,
+    id: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let id = c_str_to_string(id);
+    result_to_json_c_string(GitRepo::open(&path).and_then(|repo| repo.cherry_pick(&id)))
+}
+
+/// Stages or unstages some lines of `file`; `options` is a JSON
+/// `LineSelection`.
+///
+/// # Safety
+/// `path`, `file`, `options` must be valid, NUL-terminated UTF-8 C
+/// strings that outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_stage_lines(
+    path: *const c_char,
+    file: *const c_char,
+    options: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let file = c_str_to_string(file);
+    let options = c_str_to_string(options);
+    result_to_c_string(
+        parse_json(&options).and_then(|options| GitRepo::open(&path)?.stage_lines(&file, &options)),
+    )
+}
+
+/// Every tag, as `{"ok": [TagInfo, ...]}`.
+///
+/// # Safety
+/// `path` must be valid, NUL-terminated UTF-8 C
+/// strings that outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_tags(path: *const c_char) -> *mut c_char {
+    let path = c_str_to_string(path);
+    result_to_json_c_string(GitRepo::open(&path).and_then(|repo| repo.tags()))
+}
+
+/// Tags commit `commit_id`; without a `message` the tag is lightweight.
+///
+/// # Safety
+/// `path`, `name`, `commit_id`, `message` must be valid, NUL-terminated UTF-8 C
+/// strings that outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_create_tag(
+    path: *const c_char,
+    name: *const c_char,
+    commit_id: *const c_char,
+    message: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let name = c_str_to_string(name);
+    let commit_id = c_str_to_string(commit_id);
+    let message = c_str_to_string(message);
+    result_to_c_string(
+        GitRepo::open(&path).and_then(|repo| repo.create_tag(&name, &commit_id, &message)),
+    )
+}
+
+/// Deletes tag `name` here, or on `remote` when that isn't null.
+///
+/// # Safety
+/// `path`, `name`, `remote` must be valid, NUL-terminated UTF-8 C
+/// strings that outlive the call; `remote` may be null.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_delete_tag(
+    path: *const c_char,
+    name: *const c_char,
+    remote: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let name = c_str_to_string(name);
+    let remote = (!remote.is_null()).then(|| c_str_to_string(remote));
+    result_to_c_string(
+        GitRepo::open(&path).and_then(|repo| repo.delete_tag(&name, remote.as_deref())),
+    )
+}
+
+/// Pushes tag `name` to `remote`.
+///
+/// # Safety
+/// `path`, `name`, `remote` must be valid, NUL-terminated UTF-8 C
+/// strings that outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_push_tag(
+    path: *const c_char,
+    name: *const c_char,
+    remote: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let name = c_str_to_string(name);
+    let remote = c_str_to_string(remote);
+    result_to_c_string(GitRepo::open(&path).and_then(|repo| repo.push_tag(&name, &remote)))
 }

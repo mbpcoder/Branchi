@@ -56,6 +56,26 @@ class CommitEntry {
   String get shortId => id.length > 7 ? id.substring(0, 7) : id;
 }
 
+/// Part of the commit log, as returned by `branchi_log_page`.
+class LogPage {
+  LogPage.fromJson(Map<String, dynamic> json)
+      : commits = [
+          for (final commit in json['commits'] as List)
+            CommitEntry.fromJson(commit as Map<String, dynamic>),
+        ],
+        tip = json['tip'] as String?,
+        next = json['next'] as int?;
+
+  /// Newest first.
+  final List<CommitEntry> commits;
+
+  /// The commit the log started at; the next pages start there too.
+  final String? tip;
+
+  /// Where the next page starts; null at the end of history.
+  final int? next;
+}
+
 class BranchEntry {
   const BranchEntry({
     required this.name,
@@ -64,6 +84,7 @@ class BranchEntry {
     this.mergedInto,
     this.lastCommitTime,
     this.remoteCounterpart,
+    this.hasUpstream = true,
     this.ahead = 0,
     this.behind = 0,
     this.base,
@@ -80,6 +101,7 @@ class BranchEntry {
       mergedInto: json['merged_into'] as String?,
       lastCommitTime: time == null ? null : DateTime.parse(time),
       remoteCounterpart: json['remote_counterpart'] as String?,
+      hasUpstream: json['has_upstream'] as bool? ?? true,
       ahead: json['ahead'] as int? ?? 0,
       behind: json['behind'] as int? ?? 0,
       base: json['base'] as String?,
@@ -102,6 +124,10 @@ class BranchEntry {
   /// For a local branch: the matching remote branch (its upstream, else a
   /// same-named one, e.g. `origin/main`), or null if it's only local.
   final String? remoteCounterpart;
+
+  /// Whether a local branch tracks a remote one. Pushing one that doesn't
+  /// publishes it.
+  final bool hasUpstream;
 
   /// Commits to push to / pull from [remoteCounterpart].
   final int ahead;

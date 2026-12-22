@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../l10n/app_locale.dart';
 import '../theme/app_theme.dart';
 import 'changes/commit_selection.dart';
 import 'changes/unified_diff_view.dart';
+import 'commit_actions.dart';
 import 'merge.dart';
 import 'models.dart';
 import 'path_tree.dart';
@@ -98,7 +100,32 @@ class WorkingChangesDetail extends StatefulWidget {
     this.onResolveConflict,
     this.onAbortMerge,
     this.onSkipRebaseCommit,
+    this.lastCommit,
+    this.onAmend,
+    this.draft,
+    this.onStageLines,
   });
+
+  /// The commit "Amend last commit" is about; null when there is none.
+  final LastCommit? lastCommit;
+  final Future<bool> Function(
+    LastCommit commit,
+    String message,
+    CommitPaths paths,
+  )? onAmend;
+
+  /// What to fill the commit form with; emptied when used.
+  final CommitDraft? draft;
+
+  /// Stages (or with `staged`, unstages) lines picked from the diff `patch`
+  /// of `entry`, by their new (`added`) and old (`deleted`) numbers.
+  final Future<void> Function(
+    StatusEntry entry, {
+    required bool staged,
+    required String patch,
+    required List<int> added,
+    required List<int> deleted,
+  })? onStageLines;
 
   /// Shown above the file list.
   final Widget? header;
@@ -189,6 +216,47 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
   String? _diffError;
   ParsedDiff? _diff;
 
+  /// The text [_diff] was parsed from.
+  String? _patch;
+
+  /// Lines of [_diff] picked for staging, and the one last clicked, where a
+  /// Shift+click range starts.
+  Set<DiffLine> _pickedLines = {};
+  DiffLine? _pickAnchor;
+
+  /// The commit being amended, while that is ticked.
+  LastCommit? _amending;
+
+  void _setAmending(LastCommit? commit) {
+    final previous = _amending;
+    _amending = commit;
+    if (commit != null) {
+      // Never over something the user wrote.
+      if (_message.isEmpty) _fillForm(commit.message);
+    } else if (previous != null && _message == previous.message.trim()) {
+      _fillForm('');
+    }
+  }
+
+  void _takeDraft() {
+    final draft = widget.draft;
+    if (draft == null) return;
+    final message = draft.message;
+    if (message != null) _fillForm(message);
+    if (draft.amend) _setAmending(widget.lastCommit);
+    draft
+      ..message = null
+      ..amend = false;
+  }
+
+  void _fillForm(String message) {
+    final split = message.indexOf('\n');
+    _summaryController.text =
+        split == -1 ? message : message.substring(0, split).trim();
+    _descriptionController.text =
+        split == -1 ? '' : message.substring(split + 1).trim();
+  }
+
   List<StatusEntry> get _staged =>
       widget.status.where((e) => e.staged != null).toList();
   List<StatusEntry> get _unstaged => widget.status
@@ -208,24 +276,27 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
     final message = widget.mergeState?.message;
     if (message == null || message == _filledMergeMessage) return;
     _filledMergeMessage = message;
-    final split = message.indexOf('\n');
-    _summaryController.text =
-        split == -1 ? message : message.substring(0, split).trim();
-    _descriptionController.text =
-        split == -1 ? '' : message.substring(split + 1).trim();
+    _fillForm(message);
   }
 
   @override
   void initState() {
     super.initState();
     _fillMergeMessage();
+    _takeDraft();
     _syncSelection();
   }
 
   @override
   void didUpdateWidget(covariant WorkingChangesDetail oldWidget) {
     super.didUpdateWidget(oldWidget);
+    // Something else was committed, or a merge has to be finished first.
+    if (_amending != null &&
+        (_amending!.id != widget.lastCommit?.id || !_canPick)) {
+      _setAmending(null);
+    }
     _fillMergeMessage();
+    _takeDraft();
     if (!widget.showIgnored) {
       _ignoredFolders.clear();
     } else if (!identical(oldWidget.ignored, widget.ignored)) {
@@ -319,7 +390,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
       next = candidates.where((c) => _entryFor(c) != null).firstOrNull;
     }
     if (force || next != previous) {
-      if (next != previous) _diff = null;
+      if (next != previous) _setPatch(null);
       _selected = next;
       _loadDiff();
     }
@@ -329,9 +400,71 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
     if (sel == _selected) return;
     setState(() {
       _selected = sel;
-      _diff = null;
+      _setPatch(null);
       _loadDiff();
     });
+  }
+
+  /// Shows [patch]; picked lines stay picked when it's still the same.
+  void _setPatch(String? patch) {
+    if (patch == _patch && patch != null) return;
+    _patch = patch;
+    _diff = patch == null ? null : ParsedDiff.parse(patch);
+    _pickedLines = {};
+    _pickAnchor = null;
+  }
+
+  void _pickLine(DiffLine line) {
+    final anchor = _pickAnchor;
+    setState(() {
+      if (HardwareKeyboard.instance.isShiftPressed && anchor != null) {
+        final lines = [
+          for (final hunk in _diff!.hunks) ...hunk.changedLines,
+        ];
+        final ends = [lines.indexOf(anchor), lines.indexOf(line)]..sort();
+        _pickedLines.addAll(lines.getRange(ends.first, ends.last + 1));
+      } else if (!_pickedLines.remove(line)) {
+        _pickedLines.add(line);
+      }
+      _pickAnchor = line;
+    });
+  }
+
+  /// Whether parts of the selected file can be staged or unstaged.
+  bool get _canPickLines {
+    final entry = _entryFor(_selected);
+    return widget.onStageLines != null &&
+        entry != null &&
+        _selected!.section != _Section.ignored &&
+        entry.unstaged != FileChangeStatus.conflicted &&
+        !_isBulkUpdating &&
+        !_isCommitting;
+  }
+
+  /// Stages [lines] of the shown diff, or unstages them if it's the staged
+  /// one.
+  Future<void> _stageLines(Iterable<DiffLine> lines) async {
+    final entry = _entryFor(_selected);
+    final patch = _patch;
+    if (entry == null || patch == null || !_canPickLines) return;
+    List<int> numbers(DiffLineKind kind) => [
+          for (final line in lines)
+            if (line.kind == kind) line.number!,
+        ];
+    final added = numbers(DiffLineKind.add);
+    final deleted = numbers(DiffLineKind.del);
+    setState(() => _isBulkUpdating = true);
+    try {
+      await widget.onStageLines!(
+        entry,
+        staged: _selected!.section == _Section.staged,
+        patch: patch,
+        added: added,
+        deleted: deleted,
+      );
+    } finally {
+      if (mounted) setState(() => _isBulkUpdating = false);
+    }
   }
 
   void _loadDiff() {
@@ -341,7 +474,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
     if (entry == null || load == null) {
       _isDiffLoading = false;
       _diffError = null;
-      _diff = null;
+      _setPatch(null);
       return;
     }
     _isDiffLoading = true;
@@ -353,13 +486,13 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
         if (!mounted || request != _diffRequest) return;
         setState(() {
           _isDiffLoading = false;
-          _diff = patch == null ? null : ParsedDiff.parse(patch);
+          _setPatch(patch);
         });
       } catch (error) {
         if (!mounted || request != _diffRequest) return;
         setState(() {
           _isDiffLoading = false;
-          _diff = null;
+          _setPatch(null);
           _diffError = error.toString();
         });
       }
@@ -376,30 +509,39 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
       !_isCommitting &&
       _summaryController.text.trim().isNotEmpty &&
       _conflicts.isEmpty &&
-      // A merge can be finished even when it changed nothing.
+      // A merge can be finished even when it changed nothing, and amending
+      // can change just the message.
       (_canPick
-          ? !_commitPaths!.isEmpty
+          ? _amending != null || !_commitPaths!.isEmpty
           : widget.status.any((e) => e.isStaged) ||
-              !widget.mergeState!.isSquash);
+              !widget.mergeState!.needsChange);
 
   /// Text of the Commit button while a merge, squash or rebase waits.
   String _finishLabel(MergeState merge) => translate(merge.isRebase
       ? 'rebase_continue'
       : merge.isSquash
           ? 'merge_finish_squash'
-          : 'merge_finish');
+          : merge.isRevert
+              ? 'revert_finish'
+              : merge.isCherryPick
+                  ? 'cherry_pick_finish'
+                  : 'merge_finish');
 
   Future<void> _commit({required bool push}) async {
     if (!_canCommit) return;
     setState(() => _isCommitting = true);
     final message = _message;
     final paths = _commitPaths;
-    final ok = push
+    final amending = _amending;
+    final ok = amending != null
+        ? await widget.onAmend!(amending, message, paths!)
+        : push
         ? await widget.onCommitAndPush(message, paths)
         : await widget.onCommit(message, paths);
     if (!mounted) return;
     setState(() => _isCommitting = false);
     if (ok) {
+      _amending = null;
       _summaryController.clear();
       _descriptionController.clear();
     }
@@ -893,6 +1035,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
 
   /// "Commit 2 files to main".
   String _commitLabel() {
+    if (_amending != null) return translate('amend_last');
     final branch = widget.branchName ?? '';
     // A ticked folder holds any number of files.
     final count =
@@ -941,6 +1084,12 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
                   const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             ),
           ),
+          if (_canPick &&
+              widget.onAmend != null &&
+              widget.lastCommit != null) ...[
+            const SizedBox(height: 10),
+            _buildAmendToggle(context, widget.lastCommit!),
+          ],
           const SizedBox(height: 10),
           Row(
             children: [
@@ -957,6 +1106,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
                 child: OutlinedButton(
                   onPressed: canCommit &&
                           widget.canPush &&
+                          _amending == null &&
                           !(merge?.isRebase ?? false)
                       ? () => _commit(push: true)
                       : null,
@@ -967,6 +1117,43 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildAmendToggle(BuildContext context, LastCommit last) {
+    final b = context.branchi;
+    void toggle() =>
+        setState(() => _setAmending(_amending == null ? last : null));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Tooltip(
+          message: last.summary,
+          child: InkWell(
+            onTap: _isCommitting ? null : toggle,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _Tick(
+                  value: _amending != null,
+                  label: translate('amend_last'),
+                  onChanged: _isCommitting ? null : toggle,
+                ),
+                const SizedBox(width: 8),
+                Text(translate('amend_last')),
+              ],
+            ),
+          ),
+        ),
+        if (_amending?.pushed ?? false)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              translate('amend_pushed'),
+              style: TextStyle(color: b.mod, fontSize: 12),
+            ),
+          ),
+      ],
     );
   }
 
@@ -1039,11 +1226,19 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
               ],
               const SizedBox(width: 6),
               _OutlinedSmallButton(
-                label: translate(sel.section == _Section.staged
-                    ? 'changes_unstage_file' : 'changes_stage_file'),
-                onTap: () => sel.section == _Section.staged
-                    ? widget.onUnstage(entry)
-                    : widget.onStage(entry),
+                label: _pickedLines.isNotEmpty
+                    ? translate(sel.section == _Section.staged
+                            ? 'unstage_lines'
+                            : 'stage_lines')
+                        .replaceAll('{count}', '${_pickedLines.length}')
+                    : translate(sel.section == _Section.staged
+                        ? 'changes_unstage_file'
+                        : 'changes_stage_file'),
+                onTap: () => _pickedLines.isNotEmpty
+                    ? _stageLines(_pickedLines)
+                    : sel.section == _Section.staged
+                        ? widget.onUnstage(entry)
+                        : widget.onStage(entry),
               ),
             ],
           ),
@@ -1087,7 +1282,19 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
             style: TextStyle(color: b.muted)),
       );
     }
-    return UnifiedDiffView(diff: diff);
+    final canPick = _canPickLines;
+    return UnifiedDiffView(
+      diff: diff,
+      selected: _pickedLines,
+      onPick: canPick ? _pickLine : null,
+      hunkAction: widget.onStageLines == null ||
+              _selected?.section == _Section.ignored
+          ? null
+          : translate(_selected?.section == _Section.staged
+              ? 'unstage_hunk'
+              : 'stage_hunk'),
+      onHunk: canPick ? (hunk) => _stageLines(hunk.changedLines) : null,
+    );
   }
 }
 
@@ -1115,7 +1322,10 @@ class _MergeBanner extends StatelessWidget {
             .replaceAll('{onto}', state.onto ?? '?')
             .replaceAll('{step}', '${state.step}')
             .replaceAll('{total}', '${state.total}')
-        : state.message.split('\n').first;
+        : state.isCherryPick
+            ? translate('cherry_pick_banner')
+                .replaceAll('{message}', state.message.split('\n').first)
+            : state.message.split('\n').first;
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
       padding: const EdgeInsetsDirectional.fromSTEB(12, 10, 4, 2),
@@ -1183,7 +1393,11 @@ class _MergeBanner extends StatelessWidget {
                     ? 'rebase_abort'
                     : state.isSquash
                         ? 'merge_abort_squash'
-                        : 'merge_abort')),
+                        : state.isRevert
+                            ? 'revert_abort'
+                            : state.isCherryPick
+                                ? 'cherry_pick_abort'
+                                : 'merge_abort')),
               ),
             ],
           ),

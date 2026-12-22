@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
@@ -7,7 +8,9 @@ import '../code/code_view.dart';
 import '../report/report_data.dart';
 import '../report/report_view.dart';
 import 'branch_sidebar.dart';
+import 'choose_remote.dart';
 import 'column_resize_handle.dart';
+import 'commit_actions.dart';
 import 'commit_detail.dart';
 import 'commit_list.dart';
 import 'git_actions.dart';
@@ -22,13 +25,18 @@ import 'confirm_dialog.dart';
 import 'stash/stash.dart';
 import 'stash/stash_dialog.dart';
 import 'stash/stash_view.dart';
+import 'tags/tags.dart';
 import '../l10n/app_locale.dart';
+import '../theme/app_theme.dart';
 import 'working_changes_panel.dart';
 
 const double _defaultSidebarWidth = 220;
 const double _defaultCommitListWidth = 440;
 const double _minColumnWidth = 160;
 const double _maxColumnWidth = 640;
+
+/// Commits loaded at a time.
+const int _logPageSize = 200;
 
 /// The main view for an opened repository. Which section is shown
 /// (History: branches + commit log + commit detail; Changes: working
@@ -63,6 +71,24 @@ class RepositoryView extends StatefulWidget {
 class RepositoryViewState extends State<RepositoryView> {
   List<CommitEntry> _commits = [];
   List<BranchEntry> _branches = [];
+  List<TagEntry> _tags = const [];
+
+  /// The branch or tag whose history is shown (a full ref name), and what
+  /// it's called; null for the checked-out branch.
+  ({String ref, String label})? _logOf;
+  String _logSearch = '';
+
+  /// Where the next page of [_commits] continues; see [LogPage].
+  String? _logTip;
+  int? _logNext;
+  bool _isLogLoading = false;
+  bool _isLoadingMore = false;
+
+  /// Bumped whenever [_commits] is loaded anew, so older loads are dropped.
+  int _logRequest = 0;
+
+  LastCommit? _lastCommit;
+  final CommitDraft _commitDraft = CommitDraft();
   bool _isLoading = true;
   String? _loadError;
 
@@ -131,6 +157,10 @@ class RepositoryViewState extends State<RepositoryView> {
     }
     if (oldWidget.path != widget.path) {
       _selectedCommits = [];
+      _commits = [];
+      _logOf = null;
+      _logSearch = '';
+      _lastCommit = null;
       _diffFiles = [];
       _selectedFilePath = null;
       _commitSelection = CommitSelection();
@@ -294,20 +324,29 @@ class RepositoryViewState extends State<RepositoryView> {
       _loadError = null;
     });
 
+    final request = ++_logRequest;
     try {
-      final results = await Future.wait([
-        GitActions.log(widget.path),
+      final (branches, tags) = await (
         GitActions.branches(widget.path),
-      ]);
+        TagActions.list(widget.path),
+      ).wait;
+      if (!mounted) return;
+      final head =
+          branches.where((b) => !b.isRemote && b.isHead).firstOrNull?.name;
+      // Another branch was checked out: show that one.
+      if (head != _controller.currentBranch) _logOf = null;
+      final page = await _firstLogPage();
       if (!mounted) return;
       setState(() {
-        _commits = results[0] as List<CommitEntry>;
-        _branches = results[1] as List<BranchEntry>;
+        // Else a newer load has it.
+        if (request == _logRequest) _setLog(page);
+        _branches = branches;
+        _tags = tags;
         _isLoading = false;
       });
       _notifyBranchInfo();
       unawaited(_loadStatus());
-      if (_commits.isNotEmpty && !_isViewingChanges) {
+      if (_commits.isNotEmpty && !_isViewingChanges && _logSearch.isEmpty) {
         final listedIds = {for (final c in _commits) c.id};
         final stillListed =
             _selectedCommits.isNotEmpty &&
@@ -321,6 +360,259 @@ class RepositoryViewState extends State<RepositoryView> {
         _loadError = error.toString();
       });
     }
+  }
+
+  /// The start of the shown history: as much as was loaded before, so
+  /// refreshing doesn't lose the place in the list.
+  Future<LogPage> _firstLogPage() async {
+    Future<LogPage> load() => GitActions.logPage(
+          widget.path,
+          rev: _logOf?.ref,
+          search: _logSearch,
+          limit: math.max(_logPageSize, _commits.length),
+        );
+    try {
+      return await load();
+    } on GitFfiException {
+      if (_logOf == null) rethrow;
+      // The branch or tag is gone.
+      _logOf = null;
+      return load();
+    }
+  }
+
+  void _setLog(LogPage page) {
+    _commits = page.commits;
+    _logTip = page.tip;
+    _logNext = page.next;
+    _isLogLoading = false;
+    _isLoadingMore = false;
+  }
+
+  /// Loads the history anew after what is shown of it changed.
+  Future<void> _reloadLog() async {
+    final request = ++_logRequest;
+    setState(() {
+      _commits = [];
+      _logNext = null;
+      _isLogLoading = true;
+    });
+    try {
+      final page = await _firstLogPage();
+      if (!mounted || request != _logRequest) return;
+      setState(() => _setLog(page));
+    } catch (error) {
+      if (!mounted || request != _logRequest) return;
+      setState(() => _isLogLoading = false);
+      _showError('$error');
+    }
+  }
+
+  Future<void> _loadMoreLog() async {
+    final next = _logNext;
+    if (next == null || _isLoadingMore) return;
+    _isLoadingMore = true;
+    final request = _logRequest;
+    try {
+      final page = await GitActions.logPage(
+        widget.path,
+        rev: _logTip,
+        search: _logSearch,
+        skip: next,
+        limit: _logPageSize,
+      );
+      if (!mounted || request != _logRequest) return;
+      setState(() {
+        _commits = [..._commits, ...page.commits];
+        _logNext = page.next;
+        _isLoadingMore = false;
+      });
+    } catch (error) {
+      if (!mounted || request != _logRequest) return;
+      setState(() {
+        // Not again on every frame; a refresh starts over.
+        _logNext = null;
+        _isLoadingMore = false;
+      });
+      _showError('$error');
+    }
+  }
+
+  void _searchLog(String search) {
+    if (search == _logSearch) return;
+    _logSearch = search;
+    unawaited(_reloadLog());
+  }
+
+  /// Shows the history of a branch or tag, or with null the checked-out
+  /// branch's again.
+  Future<void> _showHistoryOf(({String ref, String label})? of) async {
+    if (of?.label == _controller.currentBranch &&
+        (of?.ref.startsWith('refs/heads/') ?? false)) {
+      of = null;
+    }
+    if (of == _logOf) return;
+    _logOf = of;
+    await _reloadLog();
+    if (mounted && _commits.isNotEmpty) await _selectCommit(_commits.first);
+  }
+
+  Future<void> _showCommitMenu(CommitEntry commit, Offset position) async {
+    if (!_selectedCommits.any((c) => c.id == commit.id)) {
+      unawaited(_selectCommit(commit));
+    }
+    final last = _lastCommit;
+    final isLast = last?.id == commit.id && _mergeState == null;
+    final branch = _controller.currentBranch;
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final action = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        position & const Size(1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        if (isLast)
+          PopupMenuItem(value: 'amend', child: Text(translate('commit_amend'))),
+        if (isLast && last!.canUndo)
+          PopupMenuItem(value: 'undo', child: Text(translate('commit_undo'))),
+        if (_logOf == null)
+          PopupMenuItem(
+            value: 'revert',
+            child: Text(translate('commit_revert')),
+          )
+        else
+          PopupMenuItem(
+            value: 'cherry_pick',
+            child: Text(translate('commit_cherry_pick')
+                .replaceAll('{branch}', branch ?? 'HEAD')),
+          ),
+        PopupMenuItem(value: 'tag', child: Text(translate('commit_new_tag'))),
+      ],
+    );
+    if (!mounted) return;
+    switch (action) {
+      case 'amend':
+        _commitDraft.amend = true;
+        _openChanges();
+      case 'undo':
+        await _undoCommit(last!);
+      case 'revert':
+        await _applyCommit(
+          () => CommitActions.revert(widget.path, commit),
+          done: translate('commit_reverted'),
+        );
+      case 'cherry_pick':
+        await _applyCommit(
+          () => CommitActions.cherryPick(widget.path, commit),
+          done: translate('commit_cherry_picked')
+              .replaceAll('{branch}', branch ?? 'HEAD'),
+        );
+      case 'tag':
+        await _createTag(commit);
+    }
+  }
+
+  void _openChanges() {
+    setState(() => _showStashes = false);
+    _setSection(RepoSection.changes);
+  }
+
+  /// Takes the last commit back and puts its message into the commit form.
+  Future<void> _undoCommit(LastCommit last) async {
+    if (last.pushed) {
+      final confirmed = await confirmDanger(
+        context,
+        title: translate('undo_pushed_title'),
+        body: translate('undo_pushed_body')
+            .replaceAll('{commit}', last.summary),
+        action: translate('undo_anyway'),
+      );
+      if (!confirmed || !mounted) return;
+    }
+    final result = await CommitActions.undo(widget.path, last.id);
+    if (!mounted) return;
+    if (!result.isSuccess) {
+      _showError(result.error!);
+      return;
+    }
+    _commitDraft.message = last.message;
+    _openChanges();
+    await _loadRepository(showSpinner: false);
+  }
+
+  /// Runs a revert or cherry-pick; conflicts are resolved in Changes.
+  Future<void> _applyCommit(
+    Future<MergeOutcome> Function() run, {
+    required String done,
+  }) async {
+    try {
+      final outcome = await run();
+      if (!mounted) return;
+      if (outcome.result == 'conflicts') {
+        _openChanges();
+      } else {
+        _showError(outcome.result == 'up_to_date'
+            ? translate('commit_already_applied')
+            : done);
+      }
+    } on GitFfiException catch (e) {
+      if (mounted) _showError(e.message);
+    }
+    if (mounted) await _loadRepository(showSpinner: false);
+  }
+
+  Future<void> _createTag(CommitEntry commit) async {
+    final tag = await showNewTagDialog(context, commit);
+    if (tag == null || !mounted) return;
+    final result = await TagActions.create(
+      widget.path,
+      tag.name,
+      commit.id,
+      tag.message,
+    );
+    if (!mounted) return;
+    if (!result.isSuccess) _showError(result.error!);
+    await _loadRepository(showSpinner: false);
+  }
+
+  Future<bool> _amend(
+    LastCommit commit,
+    String message,
+    CommitPaths paths,
+  ) async {
+    final result =
+        await CommitActions.amend(widget.path, commit, message, paths);
+    if (!mounted) return false;
+    if (result.isSuccess) {
+      _commitSelection.onCommitted();
+    } else {
+      _showError(result.error!);
+    }
+    await _loadRepository(showSpinner: false);
+    return result.isSuccess;
+  }
+
+  Future<void> _stageLines(
+    StatusEntry entry, {
+    required bool staged,
+    required String patch,
+    required List<int> added,
+    required List<int> deleted,
+  }) async {
+    final result = await CommitActions.stageLines(
+      widget.path,
+      entry.path,
+      staged: staged,
+      patch: patch,
+      added: added,
+      deleted: deleted,
+    );
+    if (!mounted) return;
+    if (!result.isSuccess) _showError(result.error!);
+    // Also after a failure: the file may have changed.
+    await _loadStatus();
   }
 
   void _notifyBranchInfo() {
@@ -343,6 +635,7 @@ class RepositoryViewState extends State<RepositoryView> {
       final status = await GitActions.status(widget.path);
       final mergeState = await MergeActions.state(widget.path);
       final stashes = await StashActions.list(widget.path);
+      final lastCommit = await CommitActions.last(widget.path);
       final ignored = _showIgnored
           ? await GitActions.ignored(widget.path)
           : const <String>[];
@@ -355,6 +648,7 @@ class RepositoryViewState extends State<RepositoryView> {
         _status = status;
         _mergeState = mergeState;
         _stashes = stashes;
+        _lastCommit = lastCommit;
         _isStatusLoading = false;
       });
       _controller.updateChangesCount(status.length);
@@ -583,9 +877,14 @@ class RepositoryViewState extends State<RepositoryView> {
       return true;
     }
 
-    final result = await _controller.push();
+    final result = await pushBranch(
+      context,
+      widget.path,
+      _controller.currentBranchEntry,
+      (remote) => _controller.push(remote: remote),
+    );
     if (!mounted) return true;
-    if (!result.isSuccess) {
+    if (result != null && !result.isSuccess) {
       _showError(result.error!);
     }
     return true;
@@ -704,6 +1003,14 @@ class RepositoryViewState extends State<RepositoryView> {
     return _buildGitView(context);
   }
 
+  Map<String, List<String>> get _tagsByCommit {
+    final byCommit = <String, List<String>>{};
+    for (final tag in _tags) {
+      byCommit.putIfAbsent(tag.commitId, () => []).add(tag.name);
+    }
+    return byCommit;
+  }
+
   Widget _buildGitView(BuildContext context) {
     // Changes is its own full-width screen: file lists + diff + commit box.
     if (_isViewingChanges) {
@@ -739,6 +1046,10 @@ class RepositoryViewState extends State<RepositoryView> {
         onCommitAndPush: _commitAndPush,
         onOpenFile: (entry) => _openFileInEditor(entry.path),
         onRefresh: () => unawaited(_loadStatus()),
+        lastCommit: _lastCommit,
+        onAmend: _amend,
+        draft: _commitDraft,
+        onStageLines: _stageLines,
         mergeState: _mergeState,
         onResolveConflict: _resolveConflict,
         onAbortMerge: _abortMerge,
@@ -778,6 +1089,9 @@ class RepositoryViewState extends State<RepositoryView> {
         BranchSidebar(
           repoPath: widget.path,
           branches: _branches,
+          tags: _tags,
+          onShowHistory: (ref, label) =>
+              unawaited(_showHistoryOf((ref: ref, label: label))),
           width: _sidebarWidth,
           onChanged: _loadRepository,
           watchIntervalMinutes: _controller.watcher.intervalMinutes,
@@ -811,9 +1125,22 @@ class RepositoryViewState extends State<RepositoryView> {
                   onTap: _selectWorkingChanges,
                 ),
                 const Divider(height: 1),
+                if (_logOf != null)
+                  _HistoryOfBar(
+                    label: _logOf!.label,
+                    onClose: () => unawaited(_showHistoryOf(null)),
+                  ),
                 Expanded(
                   child: CommitList(
+                    key: ValueKey(widget.path),
                     commits: _commits,
+                    search: _logSearch,
+                    onSearch: _searchLog,
+                    isLoading: _isLogLoading,
+                    hasMore: _logNext != null,
+                    onLoadMore: _loadMoreLog,
+                    tags: _tagsByCommit,
+                    onMenu: _showCommitMenu,
                     selectedIds: _isViewingChanges
                         ? const {}
                         : {for (final c in _selectedCommits) c.id},
@@ -843,6 +1170,41 @@ class RepositoryViewState extends State<RepositoryView> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Says that another branch's (or a tag's) history is shown, and goes back.
+class _HistoryOfBar extends StatelessWidget {
+  const _HistoryOfBar({required this.label, required this.onClose});
+
+  final String label;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final b = context.branchi;
+    return Container(
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 8, 4),
+      color: b.hover,
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              translate('history_showing').replaceAll('{name}', label),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: b.accent),
+            ),
+          ),
+          IconButton(
+            tooltip: translate('history_back'),
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.close, size: 14),
+            onPressed: onClose,
+          ),
+        ],
+      ),
     );
   }
 }
