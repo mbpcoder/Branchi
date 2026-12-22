@@ -596,6 +596,67 @@ class GitActions {
         : GitActionResult.failure(error);
   }
 
+  /// The proxy used by repositories without one of their own, or null.
+  static Future<String?> globalProxy() async {
+    final ffi = GitFfi.instanceOrNull;
+    if (ffi == null) throw StateError(_missingLibraryErrorWithPaths());
+
+    final raw = await Isolate.run(() => ffi.globalProxyGet());
+    return raw['url'] as String?;
+  }
+
+  /// Sets the proxy used by repositories without one of their own. Pass an
+  /// empty string to remove it.
+  static Future<GitActionResult> setGlobalProxy(String url) async {
+    final ffi = GitFfi.instanceOrNull;
+    if (ffi == null) return const GitActionResult.failure(_missingLibraryError);
+
+    final error = await Isolate.run(() => ffi.globalProxySet(url));
+    // The address may hold a password, so it isn't logged.
+    ActionLog.instance.record(
+      'set global git proxy',
+      success: error == null,
+      detail: error,
+    );
+    return error == null
+        ? const GitActionResult.success()
+        : GitActionResult.failure(error);
+  }
+
+  /// The proxy setting of the repository at [path] itself.
+  static Future<RepoProxy> repoProxy(String path) async {
+    final ffi = GitFfi.instanceOrNull;
+    if (ffi == null) throw StateError(_missingLibraryErrorWithPaths());
+
+    return RepoProxy.fromJson(
+      await Isolate.run(() => ffi.repoProxyGet(path)),
+    );
+  }
+
+  /// Changes the proxy setting of the repository at [path]. [url] is only
+  /// used with [RepoProxyMode.custom].
+  static Future<GitActionResult> setRepoProxy(
+    String path,
+    RepoProxyMode mode,
+    String url,
+  ) async {
+    final ffi = GitFfi.instanceOrNull;
+    if (ffi == null) return const GitActionResult.failure(_missingLibraryError);
+
+    final error = await Isolate.run(
+      () => ffi.repoProxySet(path, mode.name, url),
+    );
+    // The address may hold a password, so it isn't logged.
+    ActionLog.instance.record(
+      'set repository proxy (${mode.name})',
+      success: error == null,
+      detail: error,
+    );
+    return error == null
+        ? const GitActionResult.success()
+        : GitActionResult.failure(error);
+  }
+
   static const _missingLibraryError =
       'branchi_core native library not found. Build it with '
       '`cargo build -p branchi-core` and rerun the app.';

@@ -110,6 +110,28 @@ pub struct RemoteInfo {
     pub url: String,
 }
 
+const PROXY_KEY: &str = "http.proxy";
+
+/// How a repository reaches its HTTP(S) remotes; see [`GitRepo::proxy`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyMode {
+    /// No `http.proxy` of its own: the global one applies.
+    Inherit,
+    /// Its own `http.proxy`.
+    Custom,
+    /// An empty `http.proxy`, which turns the global one off.
+    None,
+}
+
+/// A repository's own proxy setting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RepoProxy {
+    pub mode: ProxyMode,
+    /// Set when `mode` is [`ProxyMode::Custom`].
+    pub url: Option<String>,
+}
+
 /// The `user.name`/`user.email` identity read from git's global config
 /// (`~/.gitconfig` or equivalent), independent of any specific repository.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -244,6 +266,7 @@ impl GitRepo {
 
         let mut fetch_options = git2::FetchOptions::new();
         fetch_options.remote_callbacks(callbacks);
+        fetch_options.proxy_options(proxy_options());
 
         let repo = git2::build::RepoBuilder::new()
             .fetch_options(fetch_options)
@@ -865,6 +888,7 @@ impl GitRepo {
         });
         let mut push_options = git2::PushOptions::new();
         push_options.remote_callbacks(callbacks);
+        push_options.proxy_options(proxy_options());
 
         let refspec = format!(":refs/heads/{branch_name}");
         remote
@@ -948,6 +972,7 @@ impl GitRepo {
 
         let mut fetch_options = git2::FetchOptions::new();
         fetch_options.remote_callbacks(callbacks);
+        fetch_options.proxy_options(proxy_options());
         if prune_on_fetch() {
             // Drop remote-tracking branches deleted on the server.
             fetch_options.prune(git2::FetchPrune::On);
@@ -1083,6 +1108,7 @@ impl GitRepo {
 
         let mut push_options = git2::PushOptions::new();
         push_options.remote_callbacks(callbacks);
+        push_options.proxy_options(proxy_options());
 
         let refspec = format!("{refname}:{refname}");
         remote
@@ -1544,6 +1570,98 @@ impl GitRepo {
         self.repo.remote_delete(name)?;
         Ok(())
     }
+
+    /// This repository's own proxy setting (`http.proxy` in `.git/config`).
+    pub fn proxy(&self) -> Result<RepoProxy> {
+        let config = self.local_config()?;
+        let (mode, url) = match optional(config.get_string(PROXY_KEY))? {
+            None => (ProxyMode::Inherit, None),
+            Some(url) if url.is_empty() => (ProxyMode::None, None),
+            Some(url) => (ProxyMode::Custom, Some(url)),
+        };
+        Ok(RepoProxy { mode, url })
+    }
+
+    /// Changes this repository's own proxy setting. `url` is only used with
+    /// [`ProxyMode::Custom`].
+    pub fn set_proxy(&self, mode: ProxyMode, url: &str) -> Result<()> {
+        let value = match mode {
+            ProxyMode::Inherit => None,
+            ProxyMode::None => Some(String::new()),
+            ProxyMode::Custom => Some(normalize_proxy_url(url)?),
+        };
+        write_proxy(&mut self.local_config()?, value.as_deref())
+    }
+
+    fn local_config(&self) -> Result<git2::Config> {
+        Ok(self.repo.config()?.open_level(git2::ConfigLevel::Local)?)
+    }
+}
+
+/// The proxy used by repositories without one of their own (`http.proxy` in
+/// git's global config), or `None` when there is none.
+pub fn global_proxy() -> Result<Option<String>> {
+    let config = git2::Config::open_default()?;
+    Ok(optional(config.get_string(PROXY_KEY))?.filter(|url| !url.is_empty()))
+}
+
+/// Sets the global proxy; an empty `url` removes it.
+pub fn set_global_proxy(url: &str) -> Result<()> {
+    let mut config = git2::Config::open_default()?;
+    if !url.trim().is_empty() {
+        return write_proxy(&mut config, Some(&normalize_proxy_url(url)?));
+    }
+    write_proxy(&mut config, None)?;
+    if global_proxy()?.is_some() {
+        // Still set by a lower level, e.g. the system config: override it.
+        write_proxy(&mut config, Some(""))?;
+    }
+    Ok(())
+}
+
+/// Turns a missing config key into `None`.
+fn optional<T>(result: std::result::Result<T, git2::Error>) -> Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(e) if e.code() == git2::ErrorCode::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Replaces `http.proxy` in `config`, or removes it when `value` is `None`.
+fn write_proxy(config: &mut git2::Config, value: Option<&str>) -> Result<()> {
+    // The key may be listed more than once, which `remove` and `set_str`
+    // refuse.
+    optional(config.remove_multivar(PROXY_KEY, ".*"))?;
+    if let Some(value) = value {
+        config.set_str(PROXY_KEY, value)?;
+    }
+    Ok(())
+}
+
+/// Checks a proxy address typed by the user, adding `http://` when it has no
+/// scheme. Errors never repeat the address, as it may hold a password.
+fn normalize_proxy_url(url: &str) -> Result<String> {
+    let url = url.trim();
+    let (scheme, rest) = url.split_once("://").unwrap_or(("http", url));
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        anyhow::bail!("only http:// and https:// proxies are supported");
+    }
+    let authority = rest.split('/').next().unwrap_or_default();
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    if host.is_empty() || host.starts_with(':') || rest.contains(char::is_whitespace) {
+        anyhow::bail!("invalid proxy address");
+    }
+    Ok(format!("{scheme}://{rest}"))
+}
+
+/// Makes libgit2 use the proxy from the git config (or, like git itself, the
+/// `https_proxy` environment variables). By default it uses none.
+fn proxy_options<'a>() -> git2::ProxyOptions<'a> {
+    let mut options = git2::ProxyOptions::new();
+    options.auto();
+    options
 }
 
 /// Reads the `user.name`/`user.email` identity from git's global config
@@ -2780,5 +2898,62 @@ mod tests {
 
         repo.remove_remote("origin").unwrap();
         assert!(repo.remotes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn repo_proxy_modes_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        assert_eq!(repo.proxy().unwrap().mode, ProxyMode::Inherit);
+
+        repo.set_proxy(ProxyMode::Custom, " proxy.example:8080 ")
+            .unwrap();
+        let proxy = repo.proxy().unwrap();
+        assert_eq!(proxy.mode, ProxyMode::Custom);
+        assert_eq!(proxy.url.as_deref(), Some("http://proxy.example:8080"));
+
+        // An invalid address leaves the current one alone.
+        for bad in ["", "socks5://localhost:1080", "http://", ":8080", "a b"] {
+            assert!(repo.set_proxy(ProxyMode::Custom, bad).is_err(), "{bad}");
+        }
+        assert_eq!(repo.proxy().unwrap(), proxy);
+
+        repo.set_proxy(ProxyMode::None, "").unwrap();
+        assert_eq!(repo.proxy().unwrap().mode, ProxyMode::None);
+
+        repo.set_proxy(ProxyMode::Inherit, "").unwrap();
+        repo.set_proxy(ProxyMode::Inherit, "").unwrap();
+        assert_eq!(repo.proxy().unwrap().mode, ProxyMode::Inherit);
+    }
+
+    #[test]
+    fn fetch_goes_through_the_repo_proxy() {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0; 1024];
+            let read = stream.read(&mut buffer).unwrap();
+            stream
+                .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+            String::from_utf8_lossy(&buffer[..read]).into_owned()
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        repo.add_remote("origin", "https://git.invalid/repo.git")
+            .unwrap();
+        repo.set_proxy(ProxyMode::Custom, &address.to_string())
+            .unwrap();
+
+        assert!(repo.fetch_remote_for_branch("origin/main").is_err());
+        let request = server.join().unwrap();
+        assert!(
+            request.starts_with("CONNECT git.invalid:443"),
+            "unexpected request: {request}"
+        );
     }
 }

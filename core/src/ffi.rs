@@ -7,7 +7,7 @@
 //! MUST pass any non-null returned string to [`branchi_free_string`]
 //! exactly once to release it.
 
-use crate::git::{self, GitRepo};
+use crate::git::{self, GitRepo, ProxyMode};
 use serde::Serialize;
 use std::ffi::{c_char, CStr, CString};
 
@@ -568,6 +568,61 @@ pub unsafe extern "C" fn branchi_global_config_set(
     let name = c_str_to_string(name);
     let email = c_str_to_string(email);
     result_to_c_string(git::set_global_identity(&name, &email))
+}
+
+/// Returns the `http.proxy` from git's global config:
+/// `{"ok": {"url": "<url>" | null}}` or `{"error": "..."}`.
+#[no_mangle]
+pub extern "C" fn branchi_global_proxy_get() -> *mut c_char {
+    result_to_json_c_string(git::global_proxy().map(|url| serde_json::json!({ "url": url })))
+}
+
+/// Writes `http.proxy` into git's global config; an empty `url` removes it.
+///
+/// # Safety
+/// `url` must be a valid, NUL-terminated UTF-8 C string that outlives the
+/// call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_global_proxy_set(url: *const c_char) -> *mut c_char {
+    let url = c_str_to_string(url);
+    result_to_c_string(git::set_global_proxy(&url))
+}
+
+/// Returns the proxy setting of the repository at `path` itself:
+/// `{"ok": RepoProxy}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `path` must be a valid, NUL-terminated UTF-8 C string that outlives the
+/// call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_repo_proxy_get(path: *const c_char) -> *mut c_char {
+    let path = c_str_to_string(path);
+    result_to_json_c_string(GitRepo::open(&path).and_then(|repo| repo.proxy()))
+}
+
+/// Changes the proxy setting of the repository at `path`. `mode` is
+/// `inherit`, `custom` or `none`; `url` is only used with `custom`.
+///
+/// # Safety
+/// `path`, `mode` and `url` must be valid, NUL-terminated UTF-8 C strings
+/// that outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_repo_proxy_set(
+    path: *const c_char,
+    mode: *const c_char,
+    url: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let mode = c_str_to_string(mode);
+    let url = c_str_to_string(url);
+    let result = match mode.as_str() {
+        "inherit" => Ok(ProxyMode::Inherit),
+        "custom" => Ok(ProxyMode::Custom),
+        "none" => Ok(ProxyMode::None),
+        _ => Err(anyhow::anyhow!("unknown proxy mode: {mode}")),
+    }
+    .and_then(|mode| GitRepo::open(&path)?.set_proxy(mode, &url));
+    result_to_c_string(result)
 }
 
 /// Moves `path` (a file or directory) to the OS trash / Recycle Bin.

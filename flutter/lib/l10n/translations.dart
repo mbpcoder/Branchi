@@ -99,6 +99,21 @@ const Map<String, Map<String, String>> translations = {
     'dismiss': "Dismiss",
     'default_shell': 'Default shell',
     'shell_automatic': 'Automatic',
+    // Proxy
+    'git_config': 'Git config',
+    'proxy': 'Proxy',
+    'settings_proxy': 'Git proxy',
+    'settings_proxy_description':
+        'Used by fetch, pull, push and clone in every repository without a proxy of its own. Saved as http.proxy in your global git config, so other git tools use it too.',
+    'proxy_address': 'Proxy address',
+    'proxy_http_only': 'HTTP and HTTPS proxies only. SSH remotes connect directly.',
+    'proxy_mode_inherit': 'Global',
+    'proxy_mode_custom': 'Custom',
+    'proxy_mode_none': 'None',
+    'proxy_inherit_url': 'Uses the proxy from Settings: {url}',
+    'proxy_inherit_none': 'No proxy is set in Settings.',
+    'proxy_none_hint': 'Connects directly, even when a proxy is set in Settings.',
+    // Remotes
     'git_remotes': 'Git remotes',
     'add_remote': 'Add remote',
     'edit_remote': 'Edit remote',
@@ -562,6 +577,21 @@ const Map<String, Map<String, String>> translations = {
     'dismiss': "إغلاق",
     'default_shell': 'الصدفة الافتراضية',
     'shell_automatic': 'تلقائي',
+    // Proxy
+    'git_config': 'إعدادات Git',
+    'proxy': 'الوكيل',
+    'settings_proxy': 'وكيل Git',
+    'settings_proxy_description':
+        'يُستخدم للجلب والسحب والدفع والاستنساخ في كل مستودع ليس له وكيل خاص به. يُحفظ باسم http.proxy في إعدادات Git العامة، لذا تستخدمه أدوات Git الأخرى أيضًا.',
+    'proxy_address': 'عنوان الوكيل',
+    'proxy_http_only': 'وكلاء HTTP وHTTPS فقط. تتصل مستودعات SSH البعيدة مباشرة.',
+    'proxy_mode_inherit': 'عام',
+    'proxy_mode_custom': 'مخصص',
+    'proxy_mode_none': 'بدون',
+    'proxy_inherit_url': 'يستخدم الوكيل المحدد في الإعدادات: {url}',
+    'proxy_inherit_none': 'لم يُحدد وكيل في الإعدادات.',
+    'proxy_none_hint': 'يتصل مباشرة، حتى عند تحديد وكيل في الإعدادات.',
+    // Remotes
     'git_remotes': 'مستودعات Git البعيدة',
     'add_remote': 'إضافة مستودع بعيد',
     'edit_remote': 'تعديل المستودع البعيد',
@@ -1024,6 +1054,23 @@ const Map<String, Map<String, String>> translations = {
     'dismiss': "بستن",
     'default_shell': 'شل پیش‌فرض',
     'shell_automatic': 'خودکار',
+    // Proxy
+    'git_config': 'تنظیمات Git',
+    'proxy': 'پروکسی',
+    'settings_proxy': 'پروکسی Git',
+    'settings_proxy_description':
+        'برای فچ، پول، پوش و کلون در همهٔ مخزن‌هایی که پروکسی خودشان را ندارند استفاده می‌شود. به‌صورت http.proxy در پیکربندی سراسری Git ذخیره می‌شود، پس ابزارهای دیگر Git هم از آن استفاده می‌کنند.',
+    'proxy_address': 'آدرس پروکسی',
+    'proxy_http_only':
+        'فقط پروکسی‌های HTTP و HTTPS. ریموت‌های SSH مستقیم وصل می‌شوند.',
+    'proxy_mode_inherit': 'سراسری',
+    'proxy_mode_custom': 'سفارشی',
+    'proxy_mode_none': 'بدون پروکسی',
+    'proxy_inherit_url': 'از پروکسی تنظیمات استفاده می‌کند: {url}',
+    'proxy_inherit_none': 'در تنظیمات پروکسی‌ای تعیین نشده است.',
+    'proxy_none_hint':
+        'مستقیم وصل می‌شود، حتی اگر در تنظیمات پروکسی تعیین شده باشد.',
+    // Remotes
     'git_remotes': 'ریموت‌های Git',
     'add_remote': 'افزودن ریموت',
     'edit_remote': 'ویرایش ریموت',

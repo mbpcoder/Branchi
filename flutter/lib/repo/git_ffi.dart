@@ -407,6 +407,14 @@ class GitFfi {
             _GlobalConfigGetDart>('branchi_global_config_get'),
         _globalConfigSet = lib.lookupFunction<_GlobalConfigSetNative,
             _GlobalConfigSetDart>('branchi_global_config_set'),
+        _globalProxyGet = lib.lookupFunction<_GlobalConfigGetNative,
+            _GlobalConfigGetDart>('branchi_global_proxy_get'),
+        _globalProxySet =
+            lib.lookupFunction<_Str1, _Str1>('branchi_global_proxy_set'),
+        _repoProxyGet =
+            lib.lookupFunction<_Str1, _Str1>('branchi_repo_proxy_get'),
+        _repoProxySet =
+            lib.lookupFunction<_Str3, _Str3>('branchi_repo_proxy_set'),
         _blame = lib.lookupFunction<_BlameNative, _BlameDart>('branchi_blame'),
         _mergePreview = lib.lookupFunction<_Str2, _Str2>(
           'branchi_merge_preview',
@@ -493,6 +501,10 @@ class GitFfi {
   final _RemoveRemoteDart _removeRemote;
   final _GlobalConfigGetDart _globalConfigGet;
   final _GlobalConfigSetDart _globalConfigSet;
+  final _GlobalConfigGetDart _globalProxyGet;
+  final _Str1 _globalProxySet;
+  final _Str1 _repoProxyGet;
+  final _Str3 _repoProxySet;
   final _MoveToTrashDart _moveToTrash;
   final _FindFilesDart _findFiles;
   final _SearchContentDart _searchContent;
@@ -1060,6 +1072,27 @@ class GitFfi {
       malloc.free(emailPtr);
     }
   }
+
+  /// The proxy from git's global config, as a raw decoded JSON map (`url`
+  /// is null when there is none). Throws a [GitFfiException] on failure.
+  Map<String, dynamic> globalProxyGet() => _consumeJsonMap(_globalProxyGet());
+
+  /// Writes the proxy into git's global config; an empty [url] removes it.
+  /// Returns null on success, or an error message on failure.
+  String? globalProxySet(String url) =>
+      _withStrings([url], (p) => _consumeError(_globalProxySet(p[0])));
+
+  /// The repository's own proxy setting, as a raw decoded JSON map
+  /// (`mode`/`url`). Throws a [GitFfiException] on failure.
+  Map<String, dynamic> repoProxyGet(String path) =>
+      _withStrings([path], (p) => _consumeJsonMap(_repoProxyGet(p[0])));
+
+  /// Changes the repository's own proxy setting. Returns null on success,
+  /// or an error message on failure.
+  String? repoProxySet(String path, String mode, String url) => _withStrings(
+        [path, mode, url],
+        (p) => _consumeError(_repoProxySet(p[0], p[1], p[2])),
+      );
 
   /// Decodes a `{"ok": [...]}` / `{"error": "..."}` response, freeing the
   /// native string in the process.
