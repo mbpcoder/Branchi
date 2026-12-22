@@ -3,6 +3,7 @@
 //! opening/cloning repos, status, history, diffs, branches, staging and
 //! committing.
 
+use crate::socks::{is_socks_scheme, SocksBridge, SocksProxy};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use git2::{Diff, DiffOptions, Repository, StatusOptions};
@@ -108,6 +109,28 @@ pub struct BranchInfo {
 pub struct RemoteInfo {
     pub name: String,
     pub url: String,
+}
+
+const PROXY_KEY: &str = "http.proxy";
+
+/// How a repository reaches its HTTP(S) remotes; see [`GitRepo::proxy`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyMode {
+    /// No `http.proxy` of its own: the global one applies.
+    Inherit,
+    /// Its own `http.proxy`.
+    Custom,
+    /// An empty `http.proxy`, which turns the global one off.
+    None,
+}
+
+/// A repository's own proxy setting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RepoProxy {
+    pub mode: ProxyMode,
+    /// Set when `mode` is [`ProxyMode::Custom`].
+    pub url: Option<String>,
 }
 
 /// The `user.name`/`user.email` identity read from git's global config
@@ -237,6 +260,7 @@ impl GitRepo {
     pub fn clone(url: &str, path: impl AsRef<Path>) -> Result<Self> {
         let config = git2::Config::open_default().ok();
 
+        let proxy = Proxy::find(config.as_ref(), None, url)?;
         let mut callbacks = git2::RemoteCallbacks::new();
         callbacks.credentials(|url, username, allowed| {
             remote_credentials(config.as_ref(), url, username, allowed)
@@ -244,11 +268,13 @@ impl GitRepo {
 
         let mut fetch_options = git2::FetchOptions::new();
         fetch_options.remote_callbacks(callbacks);
+        fetch_options.proxy_options(proxy.options());
 
         let repo = git2::build::RepoBuilder::new()
             .fetch_options(fetch_options)
             .clone(url, path.as_ref())
-            .with_context(|| format!("failed to clone {url} into {}", path.as_ref().display()))?;
+            .with_context(|| format!("failed to clone {url} into {}", path.as_ref().display()))
+            .map_err(|e| proxy.explain(e))?;
         Ok(Self { repo })
     }
 
@@ -395,6 +421,9 @@ impl GitRepo {
             opts.include_untracked(true)
                 .recurse_untracked_dirs(true)
                 .show_untracked_content(true);
+            if self.is_ignored_file(path)? {
+                return self.ignored_file_diff(path);
+            }
             self.repo.diff_index_to_workdir(None, Some(&mut opts))?
         };
 
@@ -408,6 +437,30 @@ impl GitRepo {
         })
         .with_context(|| format!("failed to diff file: {path}"))?;
         Ok(patch)
+    }
+
+    fn is_ignored_file(&self, path: &str) -> Result<bool> {
+        let tracked = self.repo.index()?.get_path(Path::new(path), 0).is_some();
+        Ok(!tracked && self.repo.is_path_ignored(path)?)
+    }
+
+    /// An ignored file shown as fully added.
+    fn ignored_file_diff(&self, path: &str) -> Result<String> {
+        // Ignored files can be huge, e.g. logs and database dumps.
+        const MAX_SIZE: u64 = 2 * 1024 * 1024;
+
+        let full = self
+            .repo
+            .workdir()
+            .context("repository has no files")?
+            .join(path);
+        if std::fs::metadata(&full)?.len() > MAX_SIZE {
+            anyhow::bail!("the file is too large to show");
+        }
+        let content = std::fs::read(&full)?;
+        let file = Some(Path::new(path));
+        let mut patch = git2::Patch::from_buffers(&[], file, &content, file, None)?;
+        Ok(String::from_utf8_lossy(&patch.to_buf()?).into_owned())
     }
 
     fn diff_to_file_entries(diff: &Diff) -> Result<Vec<DiffFileEntry>> {
@@ -724,10 +777,104 @@ impl GitRepo {
 
     /// Stage a file (equivalent to `git add <path>`).
     pub fn stage(&self, path: impl AsRef<Path>) -> Result<()> {
+        let path = path.as_ref().to_str().context("path is not valid UTF-8")?;
         let mut index = self.repo.index()?;
-        index.add_path(path.as_ref())?;
+        self.add_to_index(&mut index, path)?;
         index.write()?;
         Ok(())
+    }
+
+    /// Records the working-tree state of `path` in `index`: its content, or
+    /// its removal when it was deleted. A folder (`path` ending in `/`) adds
+    /// every file inside. Ignored files are added too. Returns the index
+    /// paths that were touched.
+    fn add_to_index(&self, index: &mut git2::Index, path: &str) -> Result<Vec<String>> {
+        use std::io::ErrorKind;
+
+        let workdir = self.repo.workdir().context("repository has no files")?;
+        let name = path.trim_end_matches('/');
+        let full = workdir.join(name);
+        let is_dir = match std::fs::symlink_metadata(&full) {
+            Ok(metadata) => metadata.is_dir(),
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                // Deleted (or, with only stages 1-3, a deleted conflict).
+                if (0..=3).all(|stage| index.get_path(Path::new(name), stage).is_none()) {
+                    anyhow::bail!("file not found: {name}");
+                }
+                index.remove_path(Path::new(name))?;
+                return Ok(vec![name.to_string()]);
+            }
+            Err(e) => return Err(e).with_context(|| format!("cannot read: {name}")),
+        };
+        // A folder with its own `.git` is added as a submodule, like git does.
+        if !is_dir || full.join(".git").exists() {
+            index
+                .add_path(Path::new(name))
+                .with_context(|| format!("failed to add {name}"))?;
+            return Ok(vec![name.to_string()]);
+        }
+        if !path.ends_with('/') {
+            // A tracked file that a folder has taken the place of.
+            index.remove_path(Path::new(name))?;
+            return Ok(vec![name.to_string()]);
+        }
+        let mut touched = Vec::new();
+        for child in self.list_folder(path)? {
+            touched.extend(self.add_to_index(index, &child)?);
+        }
+        Ok(touched)
+    }
+
+    /// Files and folders directly in `folder` (repository-relative, ending
+    /// in `/`): folders first, with a trailing `/`, each sorted by name.
+    fn list_folder(&self, folder: &str) -> Result<Vec<String>> {
+        let workdir = self.repo.workdir().context("repository has no files")?;
+        let mut folders = Vec::new();
+        let mut files = Vec::new();
+        for entry in std::fs::read_dir(workdir.join(folder))
+            .with_context(|| format!("cannot read folder: {folder}"))?
+        {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name
+                .to_str()
+                .with_context(|| format!("file name is not valid UTF-8 in {folder}"))?;
+            if name == ".git" {
+                continue;
+            }
+            if entry.file_type()?.is_dir() {
+                folders.push(format!("{folder}{name}/"));
+            } else {
+                files.push(format!("{folder}{name}"));
+            }
+        }
+        folders.sort();
+        files.sort();
+        folders.extend(files);
+        Ok(folders)
+    }
+
+    /// Files left out by `.gitignore`. With an empty `folder`, all of them,
+    /// a fully ignored folder being one entry ending in `/`; otherwise what
+    /// is directly inside that ignored folder.
+    pub fn ignored(&self, folder: &str) -> Result<Vec<String>> {
+        if !folder.is_empty() {
+            return self.list_folder(folder);
+        }
+        let mut opts = StatusOptions::new();
+        opts.include_untracked(true)
+            .recurse_untracked_dirs(true)
+            .include_ignored(true)
+            .recurse_ignored_dirs(false);
+        let mut paths: Vec<String> = self
+            .repo
+            .statuses(Some(&mut opts))?
+            .iter()
+            .filter(|entry| entry.status().is_ignored())
+            .filter_map(|entry| entry.path().map(str::to_string))
+            .collect();
+        paths.sort();
+        Ok(paths)
     }
 
     /// Unstage a file (equivalent to `git reset <path>`), leaving the
@@ -850,6 +997,7 @@ impl GitRepo {
             .find_remote(&remote_name)
             .with_context(|| format!("remote not found: {remote_name}"))?;
 
+        let proxy = self.proxy_for(&remote, true)?;
         let rejected = std::cell::RefCell::new(None::<String>);
         let mut callbacks = git2::RemoteCallbacks::new();
         callbacks.credentials(|url, username, allowed| {
@@ -865,11 +1013,13 @@ impl GitRepo {
         });
         let mut push_options = git2::PushOptions::new();
         push_options.remote_callbacks(callbacks);
+        push_options.proxy_options(proxy.options());
 
         let refspec = format!(":refs/heads/{branch_name}");
         remote
             .push(&[refspec.as_str()], Some(&mut push_options))
-            .with_context(|| format!("failed to delete {branch_name} on {remote_name}"))?;
+            .with_context(|| format!("failed to delete {branch_name} on {remote_name}"))
+            .map_err(|e| proxy.explain(e))?;
         drop(push_options);
         if let Some(message) = rejected.into_inner() {
             anyhow::bail!("{remote_name} refused to delete {branch_name}: {message}");
@@ -941,6 +1091,7 @@ impl GitRepo {
             .find_remote(remote_name)
             .with_context(|| format!("remote not found: {remote_name}"))?;
 
+        let proxy = self.proxy_for(&remote, false)?;
         let mut callbacks = git2::RemoteCallbacks::new();
         callbacks.credentials(|url, username, allowed| {
             self.credentials_callback(url, username, allowed)
@@ -948,6 +1099,7 @@ impl GitRepo {
 
         let mut fetch_options = git2::FetchOptions::new();
         fetch_options.remote_callbacks(callbacks);
+        fetch_options.proxy_options(proxy.options());
         if prune_on_fetch() {
             // Drop remote-tracking branches deleted on the server.
             fetch_options.prune(git2::FetchPrune::On);
@@ -955,7 +1107,8 @@ impl GitRepo {
 
         remote
             .fetch(&[] as &[&str], Some(&mut fetch_options), None)
-            .with_context(|| format!("failed to fetch remote: {remote_name}"))?;
+            .with_context(|| format!("failed to fetch remote: {remote_name}"))
+            .map_err(|e| proxy.explain(e))?;
         Ok(())
     }
 
@@ -1076,6 +1229,7 @@ impl GitRepo {
             .find_remote(&remote_name)
             .with_context(|| format!("remote not found: {remote_name}"))?;
 
+        let proxy = self.proxy_for(&remote, true)?;
         let mut callbacks = git2::RemoteCallbacks::new();
         callbacks.credentials(|url, username, allowed| {
             self.credentials_callback(url, username, allowed)
@@ -1083,11 +1237,13 @@ impl GitRepo {
 
         let mut push_options = git2::PushOptions::new();
         push_options.remote_callbacks(callbacks);
+        push_options.proxy_options(proxy.options());
 
         let refspec = format!("{refname}:{refname}");
         remote
             .push(&[refspec.as_str()], Some(&mut push_options))
-            .with_context(|| format!("failed to push branch: {name}"))?;
+            .with_context(|| format!("failed to push branch: {name}"))
+            .map_err(|e| proxy.explain(e))?;
         Ok(())
     }
 
@@ -1218,6 +1374,70 @@ impl GitRepo {
         )?;
         self.clear_merge_state()?;
 
+        Ok(oid.to_string())
+    }
+
+    /// Commits only the given files, using the configured identity: the
+    /// staged version of `staged`, and the working-tree version of
+    /// `worktree` (which gets staged on the way; see
+    /// [`GitRepo::add_to_index`]). Anything else that is staged stays
+    /// staged. Returns the new commit's id.
+    pub fn commit_selected(
+        &self,
+        message: &str,
+        staged: &[String],
+        worktree: &[String],
+    ) -> Result<String> {
+        let signature = self
+            .repo
+            .signature()
+            .context("no user.name/user.email configured for this repository")?;
+        let mut index = self.repo.index()?;
+        if index.has_conflicts() {
+            anyhow::bail!("Resolve all conflicts before committing.");
+        }
+        if self.merge_state()?.is_some() {
+            anyhow::bail!("Finish the merge or rebase in progress first.");
+        }
+
+        let mut paths = staged.to_vec();
+        for path in worktree {
+            paths.extend(self.add_to_index(&mut index, path)?);
+        }
+
+        // The commit's tree: HEAD with just these paths taken from the index.
+        let parent = self.repo.head().ok().and_then(|h| h.peel_to_commit().ok());
+        let mut selected = git2::Index::new()?;
+        if let Some(parent) = &parent {
+            selected.read_tree(&parent.tree()?)?;
+        }
+        for path in &paths {
+            match index.get_path(Path::new(path), 0) {
+                Some(entry) => selected.add(&entry)?,
+                None => {
+                    optional(selected.remove(Path::new(path), 0))?;
+                }
+            }
+        }
+        let tree = self.repo.find_tree(selected.write_tree_to(&self.repo)?)?;
+        let unchanged = match &parent {
+            Some(parent) => parent.tree_id() == tree.id(),
+            None => tree.is_empty(),
+        };
+        if unchanged {
+            anyhow::bail!("The selected files have nothing to commit.");
+        }
+
+        index.write()?;
+        let parents: Vec<&git2::Commit> = parent.iter().collect();
+        let oid = self.repo.commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            message,
+            &tree,
+            &parents,
+        )?;
         Ok(oid.to_string())
     }
 
@@ -1544,6 +1764,199 @@ impl GitRepo {
         self.repo.remote_delete(name)?;
         Ok(())
     }
+
+    /// This repository's own proxy setting (`http.proxy` in `.git/config`).
+    pub fn proxy(&self) -> Result<RepoProxy> {
+        let config = self.local_config()?;
+        let (mode, url) = match optional(config.get_string(PROXY_KEY))? {
+            None => (ProxyMode::Inherit, None),
+            Some(url) if url.is_empty() => (ProxyMode::None, None),
+            Some(url) => (ProxyMode::Custom, Some(url)),
+        };
+        Ok(RepoProxy { mode, url })
+    }
+
+    /// Changes this repository's own proxy setting. `url` is only used with
+    /// [`ProxyMode::Custom`].
+    pub fn set_proxy(&self, mode: ProxyMode, url: &str) -> Result<()> {
+        let value = match mode {
+            ProxyMode::Inherit => None,
+            ProxyMode::None => Some(String::new()),
+            ProxyMode::Custom => Some(normalize_proxy_url(url)?),
+        };
+        write_proxy(&mut self.local_config()?, value.as_deref())
+    }
+
+    /// The proxy to fetch from or `push` to `remote` with.
+    fn proxy_for(&self, remote: &git2::Remote, push: bool) -> Result<Proxy> {
+        let url = remote.pushurl().filter(|_| push).or(remote.url());
+        let config = self.repo.config().ok();
+        Proxy::find(config.as_ref(), remote.name(), url.unwrap_or_default())
+    }
+
+    fn local_config(&self) -> Result<git2::Config> {
+        Ok(self.repo.config()?.open_level(git2::ConfigLevel::Local)?)
+    }
+}
+
+/// The proxy used by repositories without one of their own (`http.proxy` in
+/// git's global config), or `None` when there is none.
+pub fn global_proxy() -> Result<Option<String>> {
+    let config = git2::Config::open_default()?;
+    Ok(optional(config.get_string(PROXY_KEY))?.filter(|url| !url.is_empty()))
+}
+
+/// Sets the global proxy; an empty `url` removes it.
+pub fn set_global_proxy(url: &str) -> Result<()> {
+    let mut config = git2::Config::open_default()?;
+    if !url.trim().is_empty() {
+        return write_proxy(&mut config, Some(&normalize_proxy_url(url)?));
+    }
+    write_proxy(&mut config, None)?;
+    if global_proxy()?.is_some() {
+        // Still set by a lower level, e.g. the system config: override it.
+        write_proxy(&mut config, Some(""))?;
+    }
+    Ok(())
+}
+
+/// Turns a missing config key into `None`.
+fn optional<T>(result: std::result::Result<T, git2::Error>) -> Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(e) if e.code() == git2::ErrorCode::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Replaces `http.proxy` in `config`, or removes it when `value` is `None`.
+fn write_proxy(config: &mut git2::Config, value: Option<&str>) -> Result<()> {
+    // The key may be listed more than once, which `remove` and `set_str`
+    // refuse.
+    optional(config.remove_multivar(PROXY_KEY, ".*"))?;
+    if let Some(value) = value {
+        config.set_str(PROXY_KEY, value)?;
+    }
+    Ok(())
+}
+
+/// Checks a proxy address typed by the user, adding `http://` when it has no
+/// scheme. Errors never repeat the address, as it may hold a password.
+fn normalize_proxy_url(url: &str) -> Result<String> {
+    let url = url.trim();
+    let (scheme, rest) = url.split_once("://").unwrap_or(("http", url));
+    let scheme = scheme.to_ascii_lowercase();
+    if !(scheme == "http" || scheme == "https" || is_socks_scheme(&scheme)) {
+        anyhow::bail!("only http://, https:// and socks5:// proxies are supported");
+    }
+    let authority = rest.split('/').next().unwrap_or_default();
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    if host.is_empty() || host.starts_with(':') || rest.contains(char::is_whitespace) {
+        anyhow::bail!("invalid proxy address");
+    }
+    let url = format!("{scheme}://{rest}");
+    if is_socks_scheme(&scheme) && SocksProxy::parse(&url).is_none() {
+        anyhow::bail!("invalid proxy address");
+    }
+    Ok(url)
+}
+
+/// The proxy for one git operation. libgit2 uses none by default.
+///
+/// Outside Windows, libgit2 connects to plain `http://` remotes directly
+/// whatever the proxy; only `https://` ones go through it.
+struct Proxy {
+    /// Set for a SOCKS proxy; libgit2 finds and uses other ones by itself.
+    bridge: Option<SocksBridge>,
+}
+
+impl Proxy {
+    /// The proxy to reach `url`, the address of `remote` (`None` for a
+    /// clone).
+    fn find(config: Option<&git2::Config>, remote: Option<&str>, url: &str) -> Result<Self> {
+        let bridge = match configured_proxy(config, remote, url) {
+            Some(proxy) if is_socks_url(&proxy) => {
+                let proxy = SocksProxy::parse(&proxy).context("invalid SOCKS proxy address")?;
+                Some(SocksBridge::start(proxy).context("failed to use the SOCKS proxy")?)
+            }
+            _ => None,
+        };
+        Ok(Self { bridge })
+    }
+
+    fn options<'a>(&self) -> git2::ProxyOptions<'a> {
+        let mut options = git2::ProxyOptions::new();
+        match &self.bridge {
+            Some(bridge) => options.url(&bridge.url()),
+            None => options.auto(),
+        };
+        options
+    }
+
+    /// Puts the SOCKS proxy's own error, if any, in front of `error`.
+    fn explain(&self, error: anyhow::Error) -> anyhow::Error {
+        match self.bridge.as_ref().and_then(SocksBridge::error) {
+            Some(message) => error.context(message),
+            None => error,
+        }
+    }
+}
+
+fn is_socks_url(url: &str) -> bool {
+    url.split_once("://")
+        .is_some_and(|(scheme, _)| is_socks_scheme(scheme))
+}
+
+/// The proxy setting that applies to `url`, looked up in the same places
+/// and order as libgit2: `remote.<name>.proxy`, `http.<url>.proxy` (the
+/// longest match), `http.proxy`, then the environment.
+fn configured_proxy(
+    config: Option<&git2::Config>,
+    remote: Option<&str>,
+    url: &str,
+) -> Option<String> {
+    let get = |key: &str| config.and_then(|config| config.get_string(key).ok());
+    if let Some(proxy) = remote.and_then(|name| get(&format!("remote.{name}.proxy"))) {
+        return Some(proxy);
+    }
+
+    let (scheme, rest) = url.split_once("://")?;
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let address = authority.rsplit('@').next().unwrap_or_default();
+    let mut path = path.to_string();
+    loop {
+        if let Some(proxy) = get(&format!("http.{scheme}://{address}{path}.proxy")) {
+            return Some(proxy);
+        }
+        if path.is_empty() {
+            break;
+        }
+        if path.ends_with('/') {
+            path.pop();
+        } else {
+            path.truncate(path.rfind('/').map_or(0, |slash| slash + 1));
+        }
+    }
+    if let Some(proxy) = get(PROXY_KEY) {
+        return Some(proxy);
+    }
+
+    let env = |name: &str| {
+        std::env::var(name)
+            .or_else(|_| std::env::var(name.to_uppercase()))
+            .ok()
+    };
+    let proxy = env(&format!("{scheme}_proxy"))?;
+    let host = address.split(':').next().unwrap_or_default();
+    let bypassed = env("no_proxy").unwrap_or_default().split(',').any(|entry| {
+        let entry = entry.trim().trim_start_matches('.');
+        entry == "*"
+            || (!entry.is_empty() && (host == entry || host.ends_with(&format!(".{entry}"))))
+    });
+    (!bypassed).then_some(proxy)
 }
 
 /// Reads the `user.name`/`user.email` identity from git's global config
@@ -2780,5 +3193,235 @@ mod tests {
 
         repo.remove_remote("origin").unwrap();
         assert!(repo.remotes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn repo_proxy_modes_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        assert_eq!(repo.proxy().unwrap().mode, ProxyMode::Inherit);
+
+        repo.set_proxy(ProxyMode::Custom, " proxy.example:8080 ")
+            .unwrap();
+        let proxy = repo.proxy().unwrap();
+        assert_eq!(proxy.mode, ProxyMode::Custom);
+        assert_eq!(proxy.url.as_deref(), Some("http://proxy.example:8080"));
+
+        // An invalid address leaves the current one alone.
+        for bad in ["", "socks4://localhost:1080", "socks5://localhost:x", "http://", ":8080", "a b"] {
+            assert!(repo.set_proxy(ProxyMode::Custom, bad).is_err(), "{bad}");
+        }
+        assert_eq!(repo.proxy().unwrap(), proxy);
+
+        repo.set_proxy(ProxyMode::None, "").unwrap();
+        assert_eq!(repo.proxy().unwrap().mode, ProxyMode::None);
+
+        repo.set_proxy(ProxyMode::Inherit, "").unwrap();
+        repo.set_proxy(ProxyMode::Inherit, "").unwrap();
+        assert_eq!(repo.proxy().unwrap().mode, ProxyMode::Inherit);
+    }
+
+    #[test]
+    fn fetch_goes_through_the_repo_proxy() {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0; 1024];
+            let read = stream.read(&mut buffer).unwrap();
+            stream
+                .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+            String::from_utf8_lossy(&buffer[..read]).into_owned()
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        repo.add_remote("origin", "https://git.invalid/repo.git")
+            .unwrap();
+        repo.set_proxy(ProxyMode::Custom, &address.to_string())
+            .unwrap();
+
+        assert!(repo.fetch_remote_for_branch("origin/main").is_err());
+        let request = server.join().unwrap();
+        assert!(
+            request.starts_with("CONNECT git.invalid:443"),
+            "unexpected request: {request}"
+        );
+    }
+
+    #[test]
+    fn proxy_lookup_follows_libgit2() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        let mut config = repo.local_config().unwrap();
+        let url = "https://me@git.example/team/app.git";
+        let find = |config: &git2::Config| configured_proxy(Some(config), Some("origin"), url);
+
+        for (key, value) in [
+            ("http.proxy", "socks5://all"),
+            ("http.https://git.example.proxy", "socks5://host"),
+            ("http.https://git.example/team/.proxy", ""),
+            ("remote.origin.proxy", "socks5://remote"),
+        ] {
+            config.set_str(key, value).unwrap();
+            assert_eq!(find(&config).as_deref(), Some(value));
+        }
+    }
+
+    #[test]
+    fn socks_proxy_errors_are_reported() {
+        // A port nothing listens on.
+        let port = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        repo.add_remote("origin", "https://git.invalid/repo.git")
+            .unwrap();
+        repo.set_proxy(ProxyMode::Custom, &format!("socks5://127.0.0.1:{port}"))
+            .unwrap();
+        let error = repo.fetch_remote_for_branch("origin/main").unwrap_err();
+        assert!(
+            error.to_string().starts_with("SOCKS proxy: cannot reach"),
+            "{error:?}"
+        );
+    }
+
+    fn commit_all(repo: &GitRepo, message: &str) {
+        repo.commit(message, "Test User", "t@example.com").unwrap();
+    }
+
+    fn with_identity(repo: &GitRepo) {
+        let mut config = repo.repo.config().unwrap();
+        config.set_str("user.name", "Test User").unwrap();
+        config.set_str("user.email", "t@example.com").unwrap();
+    }
+
+    fn head_file(repo: &GitRepo, path: &str) -> Option<String> {
+        let tree = repo.repo.head().unwrap().peel_to_tree().unwrap();
+        let entry = tree.get_path(Path::new(path)).ok()?;
+        let blob = repo.repo.find_blob(entry.id()).unwrap();
+        Some(String::from_utf8(blob.content().to_vec()).unwrap())
+    }
+
+    fn strings(paths: &[&str]) -> Vec<String> {
+        paths.iter().map(|p| p.to_string()).collect()
+    }
+
+    #[test]
+    fn commit_selected_takes_only_the_given_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        with_identity(&repo);
+        for name in ["a", "b", "c", "gone", "half"] {
+            write_file(dir.path(), name, "old");
+            repo.stage(name).unwrap();
+        }
+        commit_all(&repo, "first");
+
+        // Staged: a, b, half. Not staged: c, gone, new and more of half.
+        for name in ["a", "b", "half"] {
+            write_file(dir.path(), name, "staged");
+            repo.stage(name).unwrap();
+        }
+        write_file(dir.path(), "half", "later");
+        write_file(dir.path(), "c", "changed");
+        write_file(dir.path(), "new", "new");
+        fs::remove_file(dir.path().join("gone")).unwrap();
+
+        repo.commit_selected(
+            "second",
+            &strings(&["a", "half"]),
+            &strings(&["c", "gone", "new"]),
+        )
+        .unwrap();
+
+        assert_eq!(head_file(&repo, "a").as_deref(), Some("staged"));
+        assert_eq!(head_file(&repo, "half").as_deref(), Some("staged"));
+        assert_eq!(head_file(&repo, "c").as_deref(), Some("changed"));
+        assert_eq!(head_file(&repo, "new").as_deref(), Some("new"));
+        assert_eq!(head_file(&repo, "gone"), None);
+        assert_eq!(head_file(&repo, "b").as_deref(), Some("old"));
+
+        // What was left out is still staged / unstaged as before.
+        let mut left: Vec<_> = repo
+            .status()
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.path, e.staged.is_some(), e.unstaged.is_some()))
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                ("b".to_string(), true, false),
+                ("half".to_string(), false, true)
+            ]
+        );
+
+        assert!(repo.commit_selected("empty", &[], &[]).is_err());
+    }
+
+    #[test]
+    fn commit_selected_works_for_the_first_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        with_identity(&repo);
+        write_file(dir.path(), "a", "a");
+        write_file(dir.path(), "b", "b");
+        repo.stage("b").unwrap();
+        repo.commit_selected("first", &[], &strings(&["a"]))
+            .unwrap();
+        assert!(head_file(&repo, "a").is_some());
+        assert!(head_file(&repo, "b").is_none());
+        assert!(repo.status().unwrap()[0].staged.is_some());
+    }
+
+    #[test]
+    fn ignored_files_are_listed_and_can_be_committed() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        with_identity(&repo);
+        write_file(dir.path(), ".gitignore", "vendor/\n.env\n[x]/\n");
+        write_file(dir.path(), ".env", "KEY=1\n");
+        fs::create_dir_all(dir.path().join("vendor/lib")).unwrap();
+        write_file(dir.path(), "vendor/autoload.php", "auto");
+        write_file(dir.path(), "vendor/lib/a.php", "a");
+        repo.stage(".gitignore").unwrap();
+        commit_all(&repo, "first");
+
+        assert!(repo.status().unwrap().is_empty());
+        assert_eq!(repo.ignored("").unwrap(), [".env", "vendor/"]);
+        assert_eq!(
+            repo.ignored("vendor/").unwrap(),
+            ["vendor/lib/", "vendor/autoload.php"]
+        );
+        let diff = repo.working_file_diff(".env", false).unwrap();
+        assert!(diff.contains("+KEY=1"), "{diff}");
+
+        repo.commit_selected("second", &[], &strings(&[".env", "vendor/"]))
+            .unwrap();
+        assert!(head_file(&repo, ".env").is_some());
+        assert!(head_file(&repo, "vendor/autoload.php").is_some());
+        assert!(head_file(&repo, "vendor/lib/a.php").is_some());
+        assert!(repo.ignored("").unwrap().is_empty());
+        assert!(repo.status().unwrap().is_empty());
+    }
+
+    #[test]
+    fn stage_records_a_deleted_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        write_file(dir.path(), "a", "a");
+        repo.stage("a").unwrap();
+        commit_all(&repo, "first");
+        fs::remove_file(dir.path().join("a")).unwrap();
+        repo.stage("a").unwrap();
+        assert_eq!(repo.status().unwrap()[0].staged, Some(FileStatus::Deleted));
+        assert!(repo.stage("missing").is_err());
     }
 }

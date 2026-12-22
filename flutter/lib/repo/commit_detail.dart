@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../theme/app_theme.dart';
 import 'commit_list.dart' show formatCommitDate;
 import 'models.dart';
+import 'path_tree.dart';
 
 /// Changed-file rows shown before the file list scrolls.
 const int _maxVisibleFileRows = 6;
@@ -269,77 +270,16 @@ class _CopyableHash extends StatelessWidget {
   }
 }
 
-/// A directory in the changed-files tree.
-class _DirNode {
-  _DirNode(this.name, this.path);
-
-  /// Shown label; chains of single-child directories are joined into one
-  /// node, e.g. `app/Http/Controllers`.
-  String name;
-
-  /// Full path from the repo root, used to remember collapsed folders.
-  String path;
-  final Map<String, _DirNode> dirs = {};
-  final List<DiffFileEntry> files = [];
-
-  int get fileCount =>
-      files.length + dirs.values.fold(0, (sum, d) => sum + d.fileCount);
-
-  List<_DirNode> get sortedDirs =>
-      dirs.values.toList()
-        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-
-  List<DiffFileEntry> get sortedFiles => files.toList()
-    ..sort(
-      (a, b) => _baseName(
-        a.path,
-      ).toLowerCase().compareTo(_baseName(b.path).toLowerCase()),
-    );
-}
-
-String _baseName(String path) => path.substring(path.lastIndexOf('/') + 1);
-
-_DirNode _buildTree(List<DiffFileEntry> files) {
-  final root = _DirNode('', '');
-  for (final file in files) {
-    final parts = file.path.split('/');
-    var node = root;
-    for (var i = 0; i < parts.length - 1; i++) {
-      final path = parts.sublist(0, i + 1).join('/');
-      node = node.dirs.putIfAbsent(parts[i], () => _DirNode(parts[i], path));
-    }
-    node.files.add(file);
-  }
-  void compact(_DirNode node) {
-    for (final child in node.dirs.values) {
-      while (child.files.isEmpty && child.dirs.length == 1) {
-        final only = child.dirs.values.single;
-        child
-          ..name = '${child.name}/${only.name}'
-          ..path = only.path;
-        child.dirs
-          ..clear()
-          ..addAll(only.dirs);
-        child.files.addAll(only.files);
-      }
-      compact(child);
-    }
-  }
-
-  compact(root);
-  return root;
-}
-
 /// [files] in the order the tree lists them: folders first, then files,
 /// each alphabetically.
 List<DiffFileEntry> _treeOrder(List<DiffFileEntry> files) {
   final ordered = <DiffFileEntry>[];
-  void walk(_DirNode node) {
+  void walk(PathNode<DiffFileEntry> node) {
     node.sortedDirs.forEach(walk);
     ordered.addAll(node.sortedFiles);
   }
 
-  walk(_buildTree(files));
+  walk(buildPathTree(files, (f) => f.path));
   return ordered;
 }
 
@@ -382,12 +322,12 @@ class _FileListState extends State<_FileList> {
     );
   }
 
-  List<Widget> _treeRows(_DirNode node, int depth) {
+  List<Widget> _treeRows(PathNode<DiffFileEntry> node, int depth) {
     return [
       for (final dir in node.sortedDirs) ...[
         _DirRow(
           name: dir.name,
-          fileCount: dir.fileCount,
+          fileCount: dir.allFiles.length,
           indent: depth * 16.0,
           expanded: !_collapsed.contains(dir.path),
           onTap: () => setState(() {
@@ -397,7 +337,7 @@ class _FileListState extends State<_FileList> {
         if (!_collapsed.contains(dir.path)) ..._treeRows(dir, depth + 1),
       ],
       for (final file in node.sortedFiles)
-        _fileRow(file, label: _baseName(file.path), depth: depth),
+        _fileRow(file, label: baseName(file.path), depth: depth),
     ];
   }
 
@@ -406,7 +346,7 @@ class _FileListState extends State<_FileList> {
     final b = context.branchi;
     final files = widget.files;
     final rows = widget.asTree
-        ? _treeRows(_buildTree(files), 0)
+        ? _treeRows(buildPathTree(files, (f) => f.path), 0)
         : [for (final file in files) _fileRow(file)];
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 6, 20, 10),

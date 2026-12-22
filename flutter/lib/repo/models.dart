@@ -141,6 +141,35 @@ class GlobalGitIdentity {
   final String? email;
 }
 
+/// Where a repository's proxy comes from; names match the core's
+/// `ProxyMode`.
+enum RepoProxyMode { inherit, custom, none }
+
+/// A repository's own proxy setting, as returned by
+/// `branchi_repo_proxy_get`.
+class RepoProxy {
+  const RepoProxy({required this.mode, this.url});
+
+  factory RepoProxy.fromJson(Map<String, dynamic> json) {
+    return RepoProxy(
+      mode: RepoProxyMode.values.byName(json['mode'] as String),
+      url: json['url'] as String?,
+    );
+  }
+
+  final RepoProxyMode mode;
+
+  /// Set when [mode] is [RepoProxyMode.custom].
+  final String? url;
+}
+
+/// Shown as a hint in the proxy address fields.
+const String kProxyUrlExample = 'http://user:password@host:8080';
+
+/// [url] without the user name and password it may contain.
+String proxyDisplayUrl(String url) =>
+    url.replaceFirst(RegExp(r'//[^/]*@'), '//');
+
 /// A single file's working-tree/index status, as returned by
 /// `branchi_status`.
 class StatusEntry {
@@ -167,6 +196,22 @@ class StatusEntry {
   final FileChangeStatus? unstaged;
 
   bool get isStaged => staged != null;
+}
+
+/// The files to commit, out of everything that changed.
+class CommitPaths {
+  const CommitPaths({required this.staged, required this.worktree});
+
+  /// Committed as staged.
+  final List<String> staged;
+
+  /// Committed as they are on disk; whole folders end in `/`.
+  final List<String> worktree;
+
+  bool get isEmpty => staged.isEmpty && worktree.isEmpty;
+  int get length => staged.length + worktree.length;
+
+  Map<String, dynamic> toJson() => {'staged': staged, 'worktree': worktree};
 }
 
 class DiffFileEntry {

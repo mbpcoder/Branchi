@@ -10,6 +10,7 @@ import '../theme/app_theme.dart';
 import '../widgets/form_row.dart';
 import 'branch_watcher_section.dart';
 import 'open_repo_lookup.dart';
+import 'proxy_section.dart';
 import '../shortcuts/app_shortcuts.dart';
 import 'settings_route.dart';
 import 'settings_widgets.dart';
@@ -21,6 +22,7 @@ import '../update/update_settings_section.dart';
 enum SettingsSection {
   appearance('appearance', 'settings_appearance'),
   gitIdentity('git_identity', 'settings_git_identity'),
+  proxy('proxy', 'settings_proxy'),
   terminal('terminal', 'terminal'),
   branchWatcher(kSettingsSectionBranchWatcher, 'branch_watcher'),
   updates('updates', 'updates'),
@@ -41,7 +43,7 @@ enum SettingsSection {
 /// section's content (max 720px wide).
 ///
 /// Sections: appearance (theme, accent, language), git identity (global
-/// user.name/user.email), terminal (shells), branch watcher (auto-pull for
+/// user.name/user.email), git proxy, terminal (shells), branch watcher (auto-pull for
 /// the open repository + watcher preferences) and logs.
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, this.initialSection});
@@ -276,6 +278,7 @@ class _SettingsPageState extends State<SettingsPage> {
     return switch (_section) {
       SettingsSection.appearance => const _AppearanceSection(),
       SettingsSection.gitIdentity => _gitIdentity(),
+      SettingsSection.proxy => const ProxySection(),
       SettingsSection.terminal => _terminal(),
       SettingsSection.branchWatcher => BranchWatcherSection(controller: _repo),
       SettingsSection.updates => const UpdateSettingsSection(),

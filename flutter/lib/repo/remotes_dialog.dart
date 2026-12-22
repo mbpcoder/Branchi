@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/app_locale.dart';
+import '../settings/settings_widgets.dart';
 import '../theme/app_theme.dart';
 import 'git_actions.dart';
 import 'models.dart';
+import 'repo_proxy_form.dart';
 
-/// Dialog listing the repository's configured remotes, with actions to add,
-/// edit (change URL), and remove them. Opened from the gear icon in the
-/// branches sidebar.
+/// The repository's git config: its remotes, with actions to add, edit
+/// (change URL) and remove them, and its proxy. Opened from the gear icon in
+/// the repository toolbar and from the branches sidebar's menu.
 Future<void> showRemotesDialog(BuildContext context, String repoPath) {
   return showDialog<void>(
     context: context,
@@ -161,10 +163,40 @@ class _RemotesDialogState extends State<_RemotesDialog> {
     final remotes = _remotes;
     final b = context.branchi;
     return AlertDialog(
-      title: Text(translate('git_remotes')),
+      title: Text(translate('git_config')),
       content: SizedBox(
         width: 480,
-        child: remotes == null
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SettingsGroup(
+                label: translate('git_remotes'),
+                trailing: TextButton.icon(
+                  onPressed: () => _addOrEditRemote(),
+                  icon: const Icon(Icons.add, size: 14),
+                  label: Text(translate('add_remote')),
+                ),
+                child: _remoteList(b, remotes),
+              ),
+              const SizedBox(height: 24),
+              RepoProxyForm(repoPath: widget.repoPath),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(translate('close')),
+        ),
+      ],
+    );
+  }
+
+  Widget _remoteList(BranchiColors b, List<RemoteEntry>? remotes) {
+    return remotes == null
             ? const Padding(
                 padding: EdgeInsets.all(24),
                 child: Center(
@@ -238,19 +270,6 @@ class _RemotesDialogState extends State<_RemotesDialog> {
                       ),
                     ),
                 ],
-              ),
-      ),
-      actions: [
-        TextButton.icon(
-          onPressed: () => _addOrEditRemote(),
-          icon: const Icon(Icons.add, size: 14),
-          label: Text(translate('add_remote')),
-        ),
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(translate('close')),
-        ),
-      ],
-    );
+              );
   }
 }

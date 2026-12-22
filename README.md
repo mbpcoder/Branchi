@@ -44,7 +44,10 @@ That is what Branchi is being built for.
 - Merge, rebase, create and delete branches from a branch's right-click
   menu; deleting a branch with unmerged commits asks a second time
 - Stage, unstage, revert and commit — or commit and push in one step
+- Tick exactly the files to commit, staged or not, as a list or grouped by
+  directory; ignored files can be shown and committed too
 - Fetch, pull (fast-forward) and push, plus remote management
+- HTTP, HTTPS or SOCKS5 proxy (e.g. `ssh -D`) for git, for all repositories or per repository
 - Auto-pull branch watcher that keeps the current branch up to date
 - Tabs for several repositories, restored on the next launch
 - Update all repositories in a folder at once, safely
@@ -370,7 +373,8 @@ Branchi does not send any information to other networked systems unless
 the user asks for it, with one exception: it checks GitHub
 (`api.github.com`) for a newer Branchi release. This check can be turned off
 in Settings → Updates. Git operations (fetch, pull, push, clone) contact
-only the remotes configured in the user's repositories.
+only the remotes configured in the user's repositories, through the proxy
+when one is configured.
 
 ## License
 

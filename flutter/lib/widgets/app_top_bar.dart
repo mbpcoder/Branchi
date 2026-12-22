@@ -4,6 +4,7 @@ import '../l10n/app_locale.dart';
 import '../models/repo_tab.dart';
 import '../repo/file_explorer.dart';
 import '../repo/git_actions.dart';
+import '../repo/remotes_dialog.dart';
 import '../repo/repo_controller.dart';
 import '../shortcuts/app_shortcuts.dart';
 import '../theme/app_theme.dart';
@@ -21,7 +22,7 @@ const double kRepoToolbarHeight = 46;
 /// 1. `Branchi  [tab] [tab] [+]  …  ☾ 📌 ⚙` - the open tabs, with the
 ///    app-wide buttons.
 /// 2. `[branch]  [History | Changes N | Files | Report]  …
-///    📁 >_  [● Auto 1:42 ▾]  Fetch  Pull  [Push]` - the selected tab's
+///    📁 >_ ⚙  [● Auto 1:42 ▾]  Fetch  Pull  [Push]` - the selected tab's
 ///    repository toolbar; only when that tab has a repository open
 ///    ([controller] non-null).
 ///
@@ -59,7 +60,8 @@ class AppTopBar extends StatelessWidget {
   final bool isPinned;
   final VoidCallback onTogglePin;
 
-  /// The active tab's repository folder, opened by the file explorer button.
+  /// The active tab's repository folder, for the file explorer and git
+  /// config buttons.
   final String? repoPath;
 
   /// Opens a new terminal in the repository (same as the branch menu's
@@ -183,6 +185,15 @@ class AppTopBar extends StatelessWidget {
               onTap: onOpenTerminal,
               padding: const EdgeInsets.all(6),
               child: Icon(Icons.terminal, size: 16, color: b.muted),
+            ),
+            const SizedBox(width: 4),
+          ],
+          if (repoPath != null) ...[
+            _HoverBox(
+              tooltip: translate('bs_git_config'),
+              onTap: () => showRemotesDialog(context, repoPath!),
+              padding: const EdgeInsets.all(6),
+              child: Icon(Icons.settings_outlined, size: 16, color: b.muted),
             ),
             const SizedBox(width: 4),
           ],
