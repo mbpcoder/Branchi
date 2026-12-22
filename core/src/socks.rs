@@ -232,11 +232,7 @@ impl SocksBridge {
                 let Ok(client) = client else { continue };
                 let (proxy, error) = (proxy.clone(), error.clone());
                 thread::spawn(move || {
-                    if let Err(e) = serve(client, &proxy) {
-                        if let Ok(mut error) = error.lock() {
-                            *error = Some(format!("SOCKS proxy: {e}"));
-                        }
-                    }
+                    let _ = serve(client, &proxy, &error);
                 });
             }
         });
@@ -264,8 +260,13 @@ impl Drop for SocksBridge {
 }
 
 /// Handles one connection from libgit2: `CONNECT host:port` for HTTPS
-/// remotes, or a request with a full URL for plain HTTP ones.
-fn serve(mut client: TcpStream, proxy: &SocksProxy) -> io::Result<()> {
+/// remotes, or a request with a full URL for plain HTTP ones. Why the proxy
+/// couldn't connect goes into `error`.
+fn serve(
+    mut client: TcpStream,
+    proxy: &SocksProxy,
+    error: &Mutex<Option<String>>,
+) -> io::Result<()> {
     client.set_nodelay(true)?;
     client.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
     let mut head = Vec::new();
@@ -304,10 +305,14 @@ fn serve(mut client: TcpStream, proxy: &SocksProxy) -> io::Result<()> {
     let mut server = match proxy.connect(&host, port) {
         Ok(server) => server,
         Err(e) => {
-            let _ = client.write_all(
+            // Before answering: libgit2 gives up as soon as it has the reply,
+            // and the error is read right after.
+            if let Ok(mut error) = error.lock() {
+                *error = Some(format!("SOCKS proxy: {e}"));
+            }
+            return client.write_all(
                 b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
             );
-            return Err(e);
         }
     };
     if is_connect {
