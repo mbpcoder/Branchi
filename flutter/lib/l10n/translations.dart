@@ -6,6 +6,12 @@
 /// in another map.
 library branchi.l10n.translations;
 
+import 'lang/es.dart';
+import 'lang/ja.dart';
+import 'lang/pt.dart';
+import 'lang/ru.dart';
+import 'lang/zh.dart';
+
 class LangInfo {
   const LangInfo({required this.code, required this.name, required this.rtl});
 
@@ -19,6 +25,11 @@ const List<LangInfo> supportedLanguages = [
   LangInfo(code: 'en', name: 'English', rtl: false),
   LangInfo(code: 'ar', name: 'العربية', rtl: true),
   LangInfo(code: 'fa', name: 'فارسی', rtl: true),
+  LangInfo(code: 'zh', name: '简体中文', rtl: false),
+  LangInfo(code: 'pt', name: 'Português (Brasil)', rtl: false),
+  LangInfo(code: 'es', name: 'Español', rtl: false),
+  LangInfo(code: 'ja', name: '日本語', rtl: false),
+  LangInfo(code: 'ru', name: 'Русский', rtl: false),
 ];
 
 const Set<String> rtlLanguageCodes = {'ar', 'fa'};
@@ -1637,4 +1648,9 @@ const Map<String, Map<String, String>> translations = {
     'clone_into': 'کلون در',
     'browse': 'انتخاب',
   },
+  'zh': zhTranslations,
+  'pt': ptTranslations,
+  'es': esTranslations,
+  'ja': jaTranslations,
+  'ru': ruTranslations,
 };
