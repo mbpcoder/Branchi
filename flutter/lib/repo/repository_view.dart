@@ -539,6 +539,7 @@ class RepositoryViewState extends State<RepositoryView> {
       return ReportView(
         controller: _controller.report,
         onOpenCommit: _showCommit,
+        onOpenFile: _openFileInEditor,
       );
     }
     if (_section == RepoSection.files) {

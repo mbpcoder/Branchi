@@ -17,12 +17,16 @@ class ReportView extends StatefulWidget {
     super.key,
     required this.controller,
     required this.onOpenCommit,
+    required this.onOpenFile,
   });
 
   final ReportController controller;
 
   /// Shows a commit in History.
   final ValueChanged<ReportCommit> onOpenCommit;
+
+  /// Opens a file (repository-relative path) in the Files editor.
+  final ValueChanged<String> onOpenFile;
 
   @override
   State<ReportView> createState() => _ReportViewState();
@@ -365,6 +369,7 @@ class _ReportViewState extends State<ReportView> {
                         mono: true,
                         value: _fmt(f.times),
                         fraction: f.times / s.hotspots.first.times,
+                        onTap: () => widget.onOpenFile(f.path),
                       ),
                   ],
                 ),
@@ -472,6 +477,7 @@ class _ReportViewState extends State<ReportView> {
                         extra: translate(
                           'report_ownership_${f.ownership.name}',
                         ),
+                        onTap: () => widget.onOpenFile(f.path),
                       ),
                   ],
                 ),
