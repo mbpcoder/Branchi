@@ -8,12 +8,27 @@ import 'package:path/path.dart' as p;
 /// Thrown by [GitFfi]'s JSON-returning calls (log/branches/commitDiff) when
 /// the underlying git operation fails.
 class GitFfiException implements Exception {
-  GitFfiException(this.message);
+  GitFfiException(this.message, {this.hook});
 
   final String message;
 
+  /// The git hook that stopped it, if one did.
+  final HookFailure? hook;
+
   @override
   String toString() => message;
+}
+
+/// A git hook that refused an action, and what it printed.
+class HookFailure {
+  const HookFailure({required this.name, required this.output});
+
+  HookFailure.fromJson(Map<String, dynamic> json)
+      : name = json['name'] as String,
+        output = json['output'] as String;
+
+  final String name;
+  final String output;
 }
 
 typedef _InitLoggingNative = Void Function();
@@ -26,6 +41,11 @@ typedef _Strings3 = Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>, Pointer
 typedef _Strings4 = Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>);
 typedef _Strings2FlagNative = Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>, Bool);
 typedef _Strings2Flag = Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>, bool);
+
+typedef _Strings3FlagNative = Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>, Bool);
+typedef _Strings3Flag = Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>, bool);
+typedef _Strings4FlagNative = Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>, Bool);
+typedef _Strings4Flag = Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>, bool);
 
 typedef _InitNative = Pointer<Utf8> Function(Pointer<Utf8> path);
 typedef _InitDart = Pointer<Utf8> Function(Pointer<Utf8> path);
@@ -233,15 +253,6 @@ typedef _WorkingDiffDart = Pointer<Utf8> Function(
   bool staged,
 );
 
-typedef _CommitNative = Pointer<Utf8> Function(
-  Pointer<Utf8> path,
-  Pointer<Utf8> message,
-);
-typedef _CommitDart = Pointer<Utf8> Function(
-  Pointer<Utf8> path,
-  Pointer<Utf8> message,
-);
-
 typedef _ResolveCommitNative = Pointer<Utf8> Function(
   Pointer<Utf8> path,
   Pointer<Utf8> rev,
@@ -411,9 +422,44 @@ class GitFfi {
             lib.lookupFunction<_WorkingDiffNative, _WorkingDiffDart>(
           'branchi_working_diff',
         ),
-        _commit =
-            lib.lookupFunction<_CommitNative, _CommitDart>('branchi_commit'),
-        _push = lib.lookupFunction<_Str3, _Str3>('branchi_push'),
+        _commit = lib.lookupFunction<_Strings2FlagNative, _Strings2Flag>(
+          'branchi_commit',
+        ),
+        _push = lib.lookupFunction<_Strings3FlagNative, _Strings3Flag>(
+          'branchi_push',
+        ),
+        _hooks = lib.lookupFunction<_Strings1, _Strings1>('branchi_hooks'),
+        _readHook = lib.lookupFunction<_Strings2, _Strings2>(
+          'branchi_read_hook',
+        ),
+        _saveHook = lib.lookupFunction<_Strings3, _Strings3>(
+          'branchi_save_hook',
+        ),
+        _enableHook = lib.lookupFunction<_Strings2FlagNative, _Strings2Flag>(
+          'branchi_enable_hook',
+        ),
+        _deleteHook = lib.lookupFunction<_Strings2, _Strings2>(
+          'branchi_delete_hook',
+        ),
+        _submodules = lib.lookupFunction<_Strings1, _Strings1>(
+          'branchi_submodules',
+        ),
+        _updateSubmodules = lib.lookupFunction<_Strings2, _Strings2>(
+          'branchi_update_submodules',
+        ),
+        _addSubmodule = lib.lookupFunction<_Strings4, _Strings4>(
+          'branchi_add_submodule',
+        ),
+        _setSubmodule = lib.lookupFunction<_Strings4, _Strings4>(
+          'branchi_set_submodule',
+        ),
+        _syncSubmodule = lib.lookupFunction<_Strings2, _Strings2>(
+          'branchi_sync_submodule',
+        ),
+        _removeSubmodule =
+            lib.lookupFunction<_Strings2FlagNative, _Strings2Flag>(
+          'branchi_remove_submodule',
+        ),
         _resolveCommit =
             lib.lookupFunction<_ResolveCommitNative, _ResolveCommitDart>(
           'branchi_resolve_commit',
@@ -441,7 +487,9 @@ class GitFfi {
         _globalConfigSet = lib.lookupFunction<_GlobalConfigSetNative,
             _GlobalConfigSetDart>('branchi_global_config_set'),
         _commitSelected =
-            lib.lookupFunction<_Str3, _Str3>('branchi_commit_selected'),
+            lib.lookupFunction<_Strings3FlagNative, _Strings3Flag>(
+          'branchi_commit_selected',
+        ),
         _ignored = lib.lookupFunction<_Str2, _Str2>('branchi_ignored'),
         _globalProxyGet = lib.lookupFunction<_GlobalConfigGetNative,
             _GlobalConfigGetDart>('branchi_global_proxy_get'),
@@ -455,7 +503,9 @@ class GitFfi {
         _mergePreview = lib.lookupFunction<_Str2, _Str2>(
           'branchi_merge_preview',
         ),
-        _merge = lib.lookupFunction<_Str4, _Str4>('branchi_merge'),
+        _merge = lib.lookupFunction<_Strings4FlagNative, _Strings4Flag>(
+          'branchi_merge',
+        ),
         _mergeState = lib.lookupFunction<_Str1, _Str1>('branchi_merge_state'),
         _abortMerge = lib.lookupFunction<_Str1, _Str1>('branchi_abort_merge'),
         _resolveConflict = lib.lookupFunction<_Str3, _Str3>(
@@ -481,7 +531,9 @@ class GitFfi {
         _tags = lib.lookupFunction<_Str1, _Str1>('branchi_tags'),
         _createTag = lib.lookupFunction<_Str4, _Str4>('branchi_create_tag'),
         _deleteTag = lib.lookupFunction<_Str3, _Str3>('branchi_delete_tag'),
-        _pushTag = lib.lookupFunction<_Str3, _Str3>('branchi_push_tag'),
+        _pushTag = lib.lookupFunction<_Strings3FlagNative, _Strings3Flag>(
+          'branchi_push_tag',
+        ),
         _setPruneOnFetch =
             lib.lookupFunction<_SetPruneOnFetchNative, _SetPruneOnFetchDart>(
           'branchi_set_prune_on_fetch',
@@ -549,8 +601,19 @@ class GitFfi {
   final _Strings2Flag _lockWorktree;
   final _Strings2Flag _removeWorktree;
   final _WorkingDiffDart _workingDiff;
-  final _CommitDart _commit;
-  final _Str3 _push;
+  final _Strings2Flag _commit;
+  final _Strings3Flag _push;
+  final _Strings1 _hooks;
+  final _Strings2 _readHook;
+  final _Strings3 _saveHook;
+  final _Strings2Flag _enableHook;
+  final _Strings2 _deleteHook;
+  final _Strings1 _submodules;
+  final _Strings2 _updateSubmodules;
+  final _Strings4 _addSubmodule;
+  final _Strings4 _setSubmodule;
+  final _Strings2 _syncSubmodule;
+  final _Strings2Flag _removeSubmodule;
   final _ResolveCommitDart _resolveCommit;
   final _ChangeStatsDart _changeStats;
   final _RemotesDart _remotes;
@@ -559,7 +622,7 @@ class GitFfi {
   final _RemoveRemoteDart _removeRemote;
   final _GlobalConfigGetDart _globalConfigGet;
   final _GlobalConfigSetDart _globalConfigSet;
-  final _Str3 _commitSelected;
+  final _Strings3Flag _commitSelected;
   final _Str2 _ignored;
   final _GlobalConfigGetDart _globalProxyGet;
   final _Str1 _globalProxySet;
@@ -580,9 +643,9 @@ class GitFfi {
   final _Str1 _tags;
   final _Str4 _createTag;
   final _Str3 _deleteTag;
-  final _Str3 _pushTag;
+  final _Strings3Flag _pushTag;
   final _Str2 _mergePreview;
-  final _Str4 _merge;
+  final _Strings4Flag _merge;
   final _Str1 _mergeState;
   final _Str1 _abortMerge;
   final _Str3 _resolveConflict;
@@ -639,11 +702,12 @@ class GitFfi {
     String path,
     String source,
     String mode,
-    String message,
-  ) =>
+    String message, {
+    bool skipHooks = false,
+  }) =>
       _withStrings(
         [path, source, mode, message],
-        (p) => _consumeJsonMap(_merge(p[0], p[1], p[2], p[3])),
+        (p) => _consumeJsonMap(_merge(p[0], p[1], p[2], p[3], skipHooks)),
       );
 
   /// The merge waiting to be finished, or null.
@@ -761,7 +825,7 @@ class GitFfi {
       _freeString(resultPtr);
       final decoded = jsonDecode(text) as Map<String, dynamic>;
       if (decoded.containsKey('error')) {
-        throw GitFfiException(decoded['error'] as String);
+        throw _exception(decoded);
       }
       return decoded['ok'] as Map<String, dynamic>;
     } finally {
@@ -1059,23 +1123,24 @@ class GitFfi {
   /// Commits the current index with [message], using the repository's
   /// configured `user.name`/`user.email`. Returns the new commit id. Throws
   /// a [GitFfiException] on failure.
-  String commit(String path, String message) {
-    final pathPtr = path.toNativeUtf8();
-    final messagePtr = message.toNativeUtf8();
-    try {
-      return _consumeJsonString(_commit(pathPtr, messagePtr));
-    } finally {
-      malloc.free(pathPtr);
-      malloc.free(messagePtr);
-    }
-  }
+  String commit(String path, String message, {bool skipHooks = false}) =>
+      _withStrings(
+        [path, message],
+        (p) => _consumeJsonString(_commit(p[0], p[1], skipHooks)),
+      );
 
   /// Commits only some files; [pathsJson] is an encoded `CommitPaths`.
   /// Returns the new commit id. Throws a [GitFfiException] on failure.
-  String commitSelected(String path, String message, String pathsJson) =>
+  String commitSelected(
+    String path,
+    String message,
+    String pathsJson, {
+    bool skipHooks = false,
+  }) =>
       _withStrings(
         [path, message, pathsJson],
-        (p) => _consumeJsonString(_commitSelected(p[0], p[1], p[2])),
+        (p) =>
+            _consumeJsonString(_commitSelected(p[0], p[1], p[2], skipHooks)),
       );
 
   /// Ignored files: all of them (whole folders as one entry ending in `/`)
@@ -1086,11 +1151,72 @@ class GitFfi {
 
   /// Pushes local branch [name] to its upstream's remote, or publishes it
   /// to [remote] (null for the default one) when it has no upstream.
-  /// Returns null on success, or an error message on failure.
-  String? push(String path, String name, String? remote) => _withOptional(
+  /// Throws a [GitFfiException] on failure.
+  void push(
+    String path,
+    String name,
+    String? remote, {
+    bool skipHooks = false,
+  }) =>
+      _withOptional(
         [path, name],
         remote,
-        (p, remote) => _consumeError(_push(p[0], p[1], remote)),
+        (p, remote) => _consumeJson(_push(p[0], p[1], remote, skipHooks)),
+      );
+
+  /// The hooks folder and its hooks, as raw decoded JSON. Throws a
+  /// [GitFfiException] on failure.
+  Map<String, dynamic> hooks(String path) =>
+      _withStrings([path], (p) => _consumeJsonMap(_hooks(p[0])));
+
+  String readHook(String path, String name) =>
+      _withStrings([path, name], (p) => _consumeJsonString(_readHook(p[0], p[1])));
+
+  /// Null on success, else the error, like the next two.
+  String? saveHook(String path, String name, String text) => _withStrings(
+        [path, name, text],
+        (p) => _consumeError(_saveHook(p[0], p[1], p[2])),
+      );
+
+  String? enableHook(String path, String name, bool enabled) => _withStrings(
+        [path, name],
+        (p) => _consumeError(_enableHook(p[0], p[1], enabled)),
+      );
+
+  String? deleteHook(String path, String name) =>
+      _withStrings([path, name], (p) => _consumeError(_deleteHook(p[0], p[1])));
+
+  List<dynamic> submodules(String path) =>
+      _withStrings([path], (p) => _consumeJsonList(_submodules(p[0])));
+
+  /// An empty [name] means all of them. Null on success, else the error,
+  /// like the next ones.
+  String? updateSubmodules(String path, String name) => _withStrings(
+        [path, name],
+        (p) => _consumeError(_updateSubmodules(p[0], p[1])),
+      );
+
+  String? addSubmodule(String path, String url, String folder, String branch) =>
+      _withStrings(
+        [path, url, folder, branch],
+        (p) => _consumeError(_addSubmodule(p[0], p[1], p[2], p[3])),
+      );
+
+  String? setSubmodule(String path, String name, String url, String branch) =>
+      _withStrings(
+        [path, name, url, branch],
+        (p) => _consumeError(_setSubmodule(p[0], p[1], p[2], p[3])),
+      );
+
+  String? syncSubmodule(String path, String name) => _withStrings(
+        [path, name],
+        (p) => _consumeError(_syncSubmodule(p[0], p[1])),
+      );
+
+  String? removeSubmodule(String path, String name, bool force) =>
+      _withStrings(
+        [path, name],
+        (p) => _consumeError(_removeSubmodule(p[0], p[1], force)),
       );
 
   /// A page of the commit log, as raw decoded JSON (`commits`, `tip`,
@@ -1139,9 +1265,16 @@ class GitFfi {
         (p, remote) => _consumeError(_deleteTag(p[0], p[1], remote)),
       );
 
-  String? pushTag(String path, String name, String remote) => _withStrings(
+  /// Throws a [GitFfiException] on failure.
+  void pushTag(
+    String path,
+    String name,
+    String remote, {
+    bool skipHooks = false,
+  }) =>
+      _withStrings(
         [path, name, remote],
-        (p) => _consumeError(_pushTag(p[0], p[1], p[2])),
+        (p) => _consumeJson(_pushTag(p[0], p[1], p[2], skipHooks)),
       );
 
   /// Like [_withStrings], with one more string that may be null.
@@ -1166,7 +1299,7 @@ class GitFfi {
       _freeString(resultPtr);
       final decoded = jsonDecode(text) as Map<String, dynamic>;
       if (decoded.containsKey('error')) {
-        throw GitFfiException(decoded['error'] as String);
+        throw _exception(decoded);
       }
       return decoded['ok'] as String?;
     } finally {
@@ -1287,6 +1420,15 @@ class GitFfi {
         (p) => _consumeError(_repoProxySet(p[0], p[1], p[2])),
       );
 
+  /// The exception for an `{"error": ..., "hook": ...}` response.
+  static GitFfiException _exception(Map<String, dynamic> response) {
+    final hook = response['hook'] as Map<String, dynamic>?;
+    return GitFfiException(
+      response['error'] as String,
+      hook: hook == null ? null : HookFailure.fromJson(hook),
+    );
+  }
+
   /// Decodes a `{"ok": [...]}` / `{"error": "..."}` response, freeing the
   /// native string in the process.
   List<dynamic> _consumeJsonList(Pointer<Utf8> resultPtr) {
@@ -1295,7 +1437,7 @@ class GitFfi {
 
     final decoded = jsonDecode(text) as Map<String, dynamic>;
     if (decoded.containsKey('error')) {
-      throw GitFfiException(decoded['error'] as String);
+      throw _exception(decoded);
     }
     return decoded['ok'] as List<dynamic>;
   }
@@ -1308,7 +1450,7 @@ class GitFfi {
 
     final decoded = jsonDecode(text) as Map<String, dynamic>;
     if (decoded.containsKey('error')) {
-      throw GitFfiException(decoded['error'] as String);
+      throw _exception(decoded);
     }
     return decoded['ok'];
   }
@@ -1321,7 +1463,7 @@ class GitFfi {
 
     final decoded = jsonDecode(text) as Map<String, dynamic>;
     if (decoded.containsKey('error')) {
-      throw GitFfiException(decoded['error'] as String);
+      throw _exception(decoded);
     }
     return decoded['ok'] as String;
   }
@@ -1334,7 +1476,7 @@ class GitFfi {
 
     final decoded = jsonDecode(text) as Map<String, dynamic>;
     if (decoded.containsKey('error')) {
-      throw GitFfiException(decoded['error'] as String);
+      throw _exception(decoded);
     }
     return decoded['ok'] as Map<String, dynamic>;
   }

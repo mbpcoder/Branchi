@@ -15,6 +15,7 @@ import 'commit_detail.dart';
 import 'commit_list.dart';
 import 'git_actions.dart';
 import 'git_ffi.dart';
+import 'hooks/hook_failure.dart';
 import 'merge.dart';
 import 'changes/commit_selection.dart';
 import 'changes/discard_dialog.dart';
@@ -582,9 +583,22 @@ class RepositoryViewState extends State<RepositoryView> {
     String message,
     CommitPaths paths,
   ) async {
-    final result =
-        await CommitActions.amend(widget.path, commit, message, paths);
+    final result = await runWithHooks(
+      context,
+      (skipHooks) => CommitActions.amend(
+        widget.path,
+        commit,
+        message,
+        paths,
+        skipHooks: skipHooks,
+      ),
+    );
     if (!mounted) return false;
+    if (result == null) {
+      // A hook refused it, but may have changed files.
+      await _loadStatus();
+      return false;
+    }
     if (result.isSuccess) {
       _commitSelection.onCommitted();
     } else {
@@ -846,12 +860,21 @@ class RepositoryViewState extends State<RepositoryView> {
 
   Future<bool> _commit(String message, CommitPaths? paths) async {
     if (_mergeState?.isRebase ?? false) return _continueRebase(message);
-    final result = await GitActions.commit(
-      widget.path,
-      message,
-      paths: paths,
+    final result = await runWithHooks(
+      context,
+      (skipHooks) => GitActions.commit(
+        widget.path,
+        message,
+        paths: paths,
+        skipHooks: skipHooks,
+      ),
     );
     if (!mounted) return false;
+    if (result == null) {
+      // A hook refused it, but may have changed files.
+      await _loadStatus();
+      return false;
+    }
     if (result.isSuccess) {
       _commitSelection.onCommitted();
       await Future.wait([_loadStatus(), _loadRepository(showSpinner: false)]);
@@ -881,7 +904,8 @@ class RepositoryViewState extends State<RepositoryView> {
       context,
       widget.path,
       _controller.currentBranchEntry,
-      (remote) => _controller.push(remote: remote),
+      (remote, skipHooks) =>
+          _controller.push(remote: remote, skipHooks: skipHooks),
     );
     if (!mounted) return true;
     if (result != null && !result.isSuccess) {

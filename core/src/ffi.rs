@@ -37,7 +37,8 @@ fn result_to_c_string<T>(result: anyhow::Result<T>) -> *mut c_char {
 }
 
 /// Converts a `Result` into a JSON string of the shape
-/// `{"ok": <value>}` or `{"error": "<message>"}`. Unlike
+/// `{"ok": <value>}` or `{"error": "<message>", "hook": HookFailed | null}`,
+/// where `hook` is the git hook that stopped it, if one did. Unlike
 /// [`result_to_c_string`] this always returns a non-null pointer, which
 /// callers must still free with [`branchi_free_string`].
 fn result_to_json_c_string<T: Serialize>(result: anyhow::Result<T>) -> *mut c_char {
@@ -45,7 +46,8 @@ fn result_to_json_c_string<T: Serialize>(result: anyhow::Result<T>) -> *mut c_ch
         Ok(value) => serde_json::json!({ "ok": value }),
         Err(err) => {
             log::error!("{err:?}");
-            serde_json::json!({ "error": err.to_string() })
+            let hook = err.downcast_ref::<crate::hooks::HookFailed>();
+            serde_json::json!({ "error": err.to_string(), "hook": hook })
         }
     };
     let text = serde_json::to_string(&payload)
@@ -479,11 +481,14 @@ pub unsafe extern "C" fn branchi_discard_files(
 pub unsafe extern "C" fn branchi_commit(
     path: *const c_char,
     message: *const c_char,
+    skip_hooks: bool,
 ) -> *mut c_char {
     let path = c_str_to_string(path);
     let message = c_str_to_string(message);
-    let result =
-        GitRepo::open(&path).and_then(|repo| repo.commit_with_configured_identity(&message));
+    let result = GitRepo::open(&path).and_then(|repo| {
+        repo.without_hooks(skip_hooks)
+            .commit_with_configured_identity(&message)
+    });
     result_to_json_c_string(result)
 }
 
@@ -507,6 +512,7 @@ pub unsafe extern "C" fn branchi_commit_selected(
     path: *const c_char,
     message: *const c_char,
     paths: *const c_char,
+    skip_hooks: bool,
 ) -> *mut c_char {
     let path = c_str_to_string(path);
     let message = c_str_to_string(message);
@@ -514,7 +520,9 @@ pub unsafe extern "C" fn branchi_commit_selected(
     let result = serde_json::from_str::<CommitPaths>(&paths)
         .map_err(anyhow::Error::from)
         .and_then(|paths| {
-            GitRepo::open(&path)?.commit_selected(&message, &paths.staged, &paths.worktree)
+            GitRepo::open(&path)?
+                .without_hooks(skip_hooks)
+                .commit_selected(&message, &paths.staged, &paths.worktree)
         });
     result_to_json_c_string(result)
 }
@@ -538,6 +546,7 @@ pub unsafe extern "C" fn branchi_ignored(
 
 /// Pushes local branch `name` to its upstream's remote. Without an upstream
 /// it is published to `remote`, or to the default remote when that is null.
+/// Returns `{"ok": null}` or `{"error": "..."}`.
 ///
 /// # Safety
 /// `path` and `name` must be valid, NUL-terminated UTF-8 C strings that
@@ -547,12 +556,16 @@ pub unsafe extern "C" fn branchi_push(
     path: *const c_char,
     name: *const c_char,
     remote: *const c_char,
+    skip_hooks: bool,
 ) -> *mut c_char {
     let path = c_str_to_string(path);
     let name = c_str_to_string(name);
     let remote = (!remote.is_null()).then(|| c_str_to_string(remote));
-    let result = GitRepo::open(&path).and_then(|repo| repo.push(&name, remote.as_deref()));
-    result_to_c_string(result)
+    let result = GitRepo::open(&path).and_then(|repo| {
+        repo.without_hooks(skip_hooks)
+            .push(&name, remote.as_deref())
+    });
+    result_to_json_c_string(result)
 }
 
 /// Returns the repository's configured remotes as a JSON string:
@@ -863,13 +876,17 @@ pub unsafe extern "C" fn branchi_merge(
     source: *const c_char,
     mode: *const c_char,
     message: *const c_char,
+    skip_hooks: bool,
 ) -> *mut c_char {
     let path = c_str_to_string(path);
     let source = c_str_to_string(source);
     let mode = c_str_to_string(mode);
     let message = c_str_to_string(message);
-    let result = crate::merge::MergeMode::parse(&mode)
-        .and_then(|mode| GitRepo::open(&path).and_then(|repo| repo.merge(&source, mode, &message)));
+    let result = crate::merge::MergeMode::parse(&mode).and_then(|mode| {
+        GitRepo::open(&path)?
+            .without_hooks(skip_hooks)
+            .merge(&source, mode, &message)
+    });
     result_to_json_c_string(result)
 }
 
@@ -1156,9 +1173,12 @@ pub unsafe extern "C" fn branchi_last_commit(path: *const c_char) -> *mut c_char
 pub unsafe extern "C" fn branchi_amend(path: *const c_char, options: *const c_char) -> *mut c_char {
     let path = c_str_to_string(path);
     let options = c_str_to_string(options);
-    result_to_json_c_string(
-        parse_json(&options).and_then(|options| GitRepo::open(&path)?.amend(&options)),
-    )
+    let result = parse_json(&options).and_then(|options: crate::rewrite::AmendOptions| {
+        GitRepo::open(&path)?
+            .without_hooks(options.skip_hooks)
+            .amend(&options)
+    });
+    result_to_json_c_string(result)
 }
 
 /// Takes back the last commit, which must be `id`, keeping its changes.
@@ -1287,9 +1307,176 @@ pub unsafe extern "C" fn branchi_push_tag(
     path: *const c_char,
     name: *const c_char,
     remote: *const c_char,
+    skip_hooks: bool,
 ) -> *mut c_char {
     let path = c_str_to_string(path);
     let name = c_str_to_string(name);
     let remote = c_str_to_string(remote);
-    result_to_c_string(GitRepo::open(&path).and_then(|repo| repo.push_tag(&name, &remote)))
+    let result = GitRepo::open(&path)
+        .and_then(|repo| repo.without_hooks(skip_hooks).push_tag(&name, &remote));
+    result_to_json_c_string(result)
+}
+
+/// The hooks folder and the hooks in it: `{"ok": HooksInfo}` or
+/// `{"error": "..."}`.
+///
+/// # Safety
+/// `path` must be a valid, NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_hooks(path: *const c_char) -> *mut c_char {
+    json_result(path, |repo| repo.hooks())
+}
+
+/// The script of hook `name`: `{"ok": "<text>"}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `path` and `name` must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_read_hook(
+    path: *const c_char,
+    name: *const c_char,
+) -> *mut c_char {
+    let name = c_str_to_string(name);
+    json_result(path, |repo| repo.read_hook(&name))
+}
+
+/// Creates or changes hook `name`.
+///
+/// # Safety
+/// All arguments must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_save_hook(
+    path: *const c_char,
+    name: *const c_char,
+    text: *const c_char,
+) -> *mut c_char {
+    let name = c_str_to_string(name);
+    let text = c_str_to_string(text);
+    error_result(path, |repo| repo.save_hook(&name, &text))
+}
+
+/// Turns hook `name` on or off.
+///
+/// # Safety
+/// `path` and `name` must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_enable_hook(
+    path: *const c_char,
+    name: *const c_char,
+    enabled: bool,
+) -> *mut c_char {
+    let name = c_str_to_string(name);
+    error_result(path, |repo| repo.enable_hook(&name, enabled))
+}
+
+/// # Safety
+/// `path` and `name` must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_delete_hook(
+    path: *const c_char,
+    name: *const c_char,
+) -> *mut c_char {
+    let name = c_str_to_string(name);
+    error_result(path, |repo| repo.delete_hook(&name))
+}
+
+/// Every submodule: `{"ok": [SubmoduleInfo]}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `path` must be a valid, NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_submodules(path: *const c_char) -> *mut c_char {
+    json_result(path, |repo| repo.submodules())
+}
+
+/// Clones and updates submodule `name`, or every one when it is empty; see
+/// [`GitRepo::update_submodules`].
+///
+/// # Safety
+/// `path` and `name` must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_update_submodules(
+    path: *const c_char,
+    name: *const c_char,
+) -> *mut c_char {
+    let name = c_str_to_string(name);
+    error_result(path, |repo| repo.update_submodules(non_empty(&name)))
+}
+
+/// Adds a submodule in `folder`; an empty `branch` means the default one.
+///
+/// # Safety
+/// All arguments must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_add_submodule(
+    path: *const c_char,
+    url: *const c_char,
+    folder: *const c_char,
+    branch: *const c_char,
+) -> *mut c_char {
+    let url = c_str_to_string(url);
+    let folder = c_str_to_string(folder);
+    let branch = c_str_to_string(branch);
+    error_result(path, |repo| {
+        repo.add_submodule(&url, &folder, non_empty(&branch))
+    })
+}
+
+/// Changes the address and branch of submodule `name`; an empty `branch`
+/// removes the setting.
+///
+/// # Safety
+/// All arguments must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_set_submodule(
+    path: *const c_char,
+    name: *const c_char,
+    url: *const c_char,
+    branch: *const c_char,
+) -> *mut c_char {
+    let name = c_str_to_string(name);
+    let url = c_str_to_string(url);
+    let branch = c_str_to_string(branch);
+    error_result(path, |repo| {
+        repo.set_submodule(&name, &url, non_empty(&branch))
+    })
+}
+
+/// See [`GitRepo::sync_submodule`].
+///
+/// # Safety
+/// `path` and `name` must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_sync_submodule(
+    path: *const c_char,
+    name: *const c_char,
+) -> *mut c_char {
+    let name = c_str_to_string(name);
+    error_result(path, |repo| repo.sync_submodule(&name))
+}
+
+/// Removes submodule `name`; without `force` not when that loses work.
+///
+/// # Safety
+/// `path` and `name` must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_remove_submodule(
+    path: *const c_char,
+    name: *const c_char,
+    force: bool,
+) -> *mut c_char {
+    let name = c_str_to_string(name);
+    error_result(path, |repo| repo.remove_submodule(&name, force))
+}
+
+unsafe fn error_result(
+    path: *const c_char,
+    run: impl FnOnce(&GitRepo) -> anyhow::Result<()>,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    result_to_c_string(GitRepo::open(&path).and_then(|repo| run(&repo)))
+}
+
+fn non_empty(text: &str) -> Option<&str> {
+    Some(text.trim()).filter(|text| !text.is_empty())
 }

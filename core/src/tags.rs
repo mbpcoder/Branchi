@@ -87,8 +87,10 @@ impl GitRepo {
         }
     }
 
+    /// Runs the `pre-push` hook first, like pushing a branch.
     pub fn push_tag(&self, name: &str, remote: &str) -> Result<()> {
         let refname = tag_ref(name)?;
+        self.before_push(remote, &refname)?;
         self.push_refspec(
             remote,
             &format!("{refname}:{refname}"),

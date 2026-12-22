@@ -61,12 +61,14 @@ class CommitActions {
     String repo,
     LastCommit commit,
     String message,
-    CommitPaths paths,
-  ) {
+    CommitPaths paths, {
+    bool skipHooks = false,
+  }) {
     final options = jsonEncode({
       'commit_id': commit.id,
       'message': message,
       ...paths.toJson(),
+      'skip_hooks': skipHooks,
     });
     return GitActions.run('amend commit', (ffi) {
       ffi.amend(repo, options);

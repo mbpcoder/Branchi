@@ -3,6 +3,7 @@
 //! opening/cloning repos, status, history, diffs, branches, staging and
 //! committing.
 
+use crate::merge::MergeKind;
 use crate::socks::{is_socks_scheme, SocksBridge, SocksProxy};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -20,6 +21,8 @@ pub struct UnmergedCommits {
 
 pub struct GitRepo {
     pub(crate) repo: Repository,
+    /// See [`GitRepo::without_hooks`].
+    pub(crate) skip_hooks: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -254,19 +257,32 @@ pub struct ChangeStats {
     pub deletions: usize,
 }
 
+impl From<Repository> for GitRepo {
+    fn from(repo: Repository) -> Self {
+        Self::new(repo)
+    }
+}
+
 impl GitRepo {
+    fn new(repo: Repository) -> Self {
+        Self {
+            repo,
+            skip_hooks: false,
+        }
+    }
+
     /// Open an existing repository at `path`.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let repo = Repository::open(path.as_ref())
             .with_context(|| format!("failed to open repo at {}", path.as_ref().display()))?;
-        Ok(Self { repo })
+        Ok(Self::new(repo))
     }
 
     /// Initialize a new repository at `path`.
     pub fn init(path: impl AsRef<Path>) -> Result<Self> {
         let repo = Repository::init(path.as_ref())
             .with_context(|| format!("failed to init repo at {}", path.as_ref().display()))?;
-        Ok(Self { repo })
+        Ok(Self::new(repo))
     }
 
     /// Clone `url` into `path`.
@@ -293,7 +309,7 @@ impl GitRepo {
             .clone(url, path.as_ref())
             .with_context(|| format!("failed to clone {url} into {}", path.as_ref().display()))
             .map_err(|e| proxy.explain(e))?;
-        Ok(Self { repo })
+        Ok(Self::new(repo))
     }
 
     /// Working directory / index status for every changed file.
@@ -1225,6 +1241,7 @@ impl GitRepo {
             (None, None) => self.publish_remote()?,
         };
 
+        self.before_push(&remote, &refname)?;
         self.push_refspec(
             &remote,
             &format!("{refname}:{refname}"),
@@ -1295,6 +1312,59 @@ impl GitRepo {
             anyhow::bail!("{remote_name} refused to {what}: {message}");
         }
         Ok(())
+    }
+
+    /// The id `refname` has on `remote_name` right now, if it is there:
+    /// starts pushing it and stops before anything is sent.
+    ///
+    /// Not with `git2`'s `RemoteConnection::list`, which crashes on a
+    /// remote without branches.
+    pub(crate) fn remote_ref(&self, remote_name: &str, refname: &str) -> Result<Option<git2::Oid>> {
+        let mut remote = self
+            .repo
+            .find_remote(remote_name)
+            .with_context(|| format!("remote not found: {remote_name}"))?;
+        let proxy = self.proxy_for(&remote, true)?;
+        let found = std::cell::Cell::new(None);
+        let mut callbacks = git2::RemoteCallbacks::new();
+        callbacks.credentials(|url, username, allowed| {
+            self.credentials_callback(url, username, allowed)
+        });
+        callbacks.push_negotiation(|updates| {
+            found.set(updates.first().map(|update| update.src()));
+            Err(git2::Error::from_str("only looking"))
+        });
+        let mut options = git2::PushOptions::new();
+        options.remote_callbacks(callbacks);
+        options.proxy_options(proxy.options());
+        let result = remote.push(&[format!("{refname}:{refname}")], Some(&mut options));
+        drop(options);
+        match (found.get(), result) {
+            (Some(id), _) => Ok(Some(id).filter(|id| !id.is_zero())),
+            (None, Err(e)) => {
+                Err(anyhow::Error::from(e).context(format!("failed to connect to {remote_name}")))
+                    .map_err(|e| proxy.explain(e))
+            }
+            (None, Ok(())) => Ok(None),
+        }
+    }
+
+    /// Runs `fetch` with options that sign in to `url` and use its proxy.
+    pub(crate) fn with_fetch_options<T>(
+        &self,
+        url: &str,
+        fetch: impl for<'a> FnOnce(git2::FetchOptions<'a>) -> Result<T>,
+    ) -> Result<T> {
+        let config = self.repo.config().ok();
+        let proxy = Proxy::find(config.as_ref(), None, url)?;
+        let mut callbacks = git2::RemoteCallbacks::new();
+        callbacks.credentials(|url, username, allowed| {
+            self.credentials_callback(url, username, allowed)
+        });
+        let mut options = git2::FetchOptions::new();
+        options.remote_callbacks(callbacks);
+        options.proxy_options(proxy.options());
+        fetch(options).map_err(|e| proxy.explain(e))
     }
 
     /// Supplies credentials for a fetch or push; see [`remote_credentials`].
@@ -1396,11 +1466,15 @@ impl GitRepo {
     /// Commit the current index with the given message, using the
     /// repository's configured `user.name`/`user.email` (from local or
     /// global git config) as both author and committer. Returns the new
-    /// commit's id.
+    /// commit's id. Runs the commit hooks.
     pub fn commit_with_configured_identity(&self, message: &str) -> Result<String> {
+        self.commit_index(message, Some("pre-commit"))
+    }
+
+    /// Commits the index, running the commit hooks starting with
+    /// `first_hook`, or none.
+    pub(crate) fn commit_index(&self, message: &str, first_hook: Option<&str>) -> Result<String> {
         let mut index = self.repo.index()?;
-        let tree_id = index.write_tree()?;
-        let tree = self.repo.find_tree(tree_id)?;
         let signature = self
             .repo
             .signature()
@@ -1409,6 +1483,19 @@ impl GitRepo {
         if index.has_conflicts() {
             anyhow::bail!("Resolve all conflicts before committing.");
         }
+        let mut tree_id = index.write_tree()?;
+        let mut message = message.to_string();
+        if let Some(first_hook) = first_hook {
+            let source = match self.merge_state()?.map(|state| state.kind) {
+                None => "message",
+                Some(MergeKind::Squash) => "squash",
+                Some(_) => "merge",
+            };
+            (tree_id, message) =
+                self.before_commit(first_hook, &[source], &mut index, tree_id, &message)?;
+            index.write()?;
+        }
+        let tree = self.repo.find_tree(tree_id)?;
         // Finishing a merge: the merged branch becomes the second parent.
         let parent = self.repo.head().ok().and_then(|h| h.peel_to_commit().ok());
         let merged = self.merge_head()?;
@@ -1421,11 +1508,14 @@ impl GitRepo {
             Some("HEAD"),
             author.as_ref().unwrap_or(&signature),
             &signature,
-            message,
+            &message,
             &tree,
             &parents,
         )?;
         self.clear_merge_state()?;
+        if first_hook.is_some() {
+            self.after_commit();
+        }
 
         Ok(oid.to_string())
     }
@@ -1434,7 +1524,7 @@ impl GitRepo {
     /// staged version of `staged`, and the working-tree version of
     /// `worktree` (which gets staged on the way; see
     /// [`GitRepo::add_to_index`]). Anything else that is staged stays
-    /// staged. Returns the new commit's id.
+    /// staged. Runs the commit hooks. Returns the new commit's id.
     pub fn commit_selected(
         &self,
         message: &str,
@@ -1455,12 +1545,18 @@ impl GitRepo {
 
         let parent = self.repo.head().ok().and_then(|h| h.peel_to_commit().ok());
         let tree = self.selected_tree(&mut index, parent.as_ref(), staged, worktree)?;
-        let unchanged = match &parent {
+        let unchanged = |tree: &git2::Tree| match &parent {
             Some(parent) => parent.tree_id() == tree.id(),
             None => tree.is_empty(),
         };
-        if unchanged {
+        if unchanged(&tree) {
             anyhow::bail!("The selected files have nothing to commit.");
+        }
+        let (tree, message) =
+            self.before_commit("pre-commit", &["message"], &mut index, tree.id(), message)?;
+        let tree = self.repo.find_tree(tree)?;
+        if unchanged(&tree) {
+            anyhow::bail!("The commit hooks left nothing to commit.");
         }
 
         index.write()?;
@@ -1469,10 +1565,11 @@ impl GitRepo {
             Some("HEAD"),
             &signature,
             &signature,
-            message,
+            &message,
             &tree,
             &parents,
         )?;
+        self.after_commit();
         Ok(oid.to_string())
     }
 

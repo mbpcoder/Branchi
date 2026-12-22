@@ -12,12 +12,14 @@ pub mod file_search;
 pub mod fs_ops;
 pub mod git;
 pub mod history;
+pub mod hooks;
 pub mod line_stage;
 pub mod logging;
 pub mod merge;
 pub mod rewrite;
 mod socks;
 pub mod stash;
+pub mod submodules;
 pub mod tags;
 pub mod worktree;
 

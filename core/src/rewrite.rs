@@ -27,6 +27,9 @@ pub struct AmendOptions {
     /// Files to add to it, as in [`GitRepo::commit_selected`].
     pub staged: Vec<String>,
     pub worktree: Vec<String>,
+    /// See [`GitRepo::without_hooks`].
+    #[serde(default)]
+    pub skip_hooks: bool,
 }
 
 impl GitRepo {
@@ -64,7 +67,8 @@ impl GitRepo {
 
     /// Replaces the last commit with one that has the new message and the
     /// given files added. Keeps its author and parents. Anything else that
-    /// is staged stays staged. Returns the new commit's id.
+    /// is staged stays staged. Runs the commit hooks. Returns the new
+    /// commit's id.
     pub fn amend(&self, options: &AmendOptions) -> Result<String> {
         let head = self.last_commit_to_change(&options.commit_id)?;
         let committer = self
@@ -77,15 +81,24 @@ impl GitRepo {
         }
         let tree =
             self.selected_tree(&mut index, Some(&head), &options.staged, &options.worktree)?;
+        let (tree, message) = self.before_commit(
+            "pre-commit",
+            &["commit", &options.commit_id],
+            &mut index,
+            tree.id(),
+            &options.message,
+        )?;
+        let tree = self.repo.find_tree(tree)?;
         index.write()?;
         let id = head.amend(
             Some("HEAD"),
             None,
             Some(&committer),
             None,
-            Some(&options.message),
+            Some(&message),
             Some(&tree),
         )?;
+        self.after_commit();
         Ok(id.to_string())
     }
 
@@ -172,7 +185,8 @@ impl GitRepo {
                 conflicts,
             });
         }
-        let id = self.commit_with_configured_identity(message)?;
+        // Without hooks, like git: the change was checked when first made.
+        let id = self.commit_index(message, None)?;
         Ok(MergeOutcome {
             result: MergeResult::Committed,
             commit_id: Some(id),
@@ -275,6 +289,7 @@ mod tests {
             message: "Better".into(),
             staged: vec![],
             worktree: vec!["c.txt".into()],
+            skip_hooks: false,
         };
         f.repo.amend(&options).unwrap();
 

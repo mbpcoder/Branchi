@@ -8,6 +8,7 @@ import 'choose_remote.dart';
 import 'file_explorer.dart';
 import 'confirm_dialog.dart';
 import 'git_actions.dart';
+import 'hooks/hook_failure.dart';
 import 'merge.dart';
 import 'models.dart';
 import 'remotes_dialog.dart';
@@ -411,8 +412,12 @@ class _BranchSidebarState extends State<BranchSidebar> {
       context,
       widget.repoPath,
       branch,
-      (remote) =>
-          GitActions.push(widget.repoPath, branch.name, remote: remote),
+      (remote, skipHooks) => GitActions.push(
+        widget.repoPath,
+        branch.name,
+        remote: remote,
+        skipHooks: skipHooks,
+      ),
     );
     if (!mounted || result == null) return;
     if (result.isSuccess) {
@@ -448,10 +453,17 @@ class _BranchSidebarState extends State<BranchSidebar> {
         _showTagHistory(tag);
       case 'push':
         final remote = await chooseRemote(context, widget.repoPath);
-        if (remote == null) return;
-        final result =
-            await TagActions.push(widget.repoPath, tag.name, remote);
-        if (!mounted) return;
+        if (remote == null || !mounted) return;
+        final result = await runWithHooks(
+          context,
+          (skipHooks) => TagActions.push(
+            widget.repoPath,
+            tag.name,
+            remote,
+            skipHooks: skipHooks,
+          ),
+        );
+        if (!mounted || result == null) return;
         _showError(result.error ??
             translate('tag_pushed')
                 .replaceAll('{tag}', tag.name)

@@ -123,7 +123,10 @@ class RepoController extends ChangeNotifier {
       _branches.where((b) => !b.isRemote && b.isHead).firstOrNull;
 
   /// Pushes the current branch; [remote] is where to publish a new one.
-  Future<GitActionResult> push({String? remote}) async {
+  Future<GitActionResult> push({
+    String? remote,
+    bool skipHooks = false,
+  }) async {
     if (_isPushing) return const GitActionResult.success();
     final branch = _currentBranch;
     if (branch == null) {
@@ -132,7 +135,12 @@ class RepoController extends ChangeNotifier {
     _isPushing = true;
     _notify();
     try {
-      return await GitActions.push(repoPath, branch, remote: remote);
+      return await GitActions.push(
+        repoPath,
+        branch,
+        remote: remote,
+        skipHooks: skipHooks,
+      );
     } finally {
       _isPushing = false;
       _notify();
