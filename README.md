@@ -76,6 +76,7 @@ That is what Branchi is being built for.
 
 - The full history of any branch or tag, searchable by message, author or
   commit id, with file-by-file diffs
+- A commit graph that shows where branches split and merge
 - Amend, undo, revert or cherry-pick a commit
 - Tags: create, push and delete them
 - Branches grouped into folders (`feature/`, `hotfix/`, …) and a separate
@@ -188,7 +189,8 @@ To build it yourself, see [Building from source](#building-from-source).
 ### History, changes and files
 Browse the commit history next to your local and remote branches, search
 all of it by message, author or commit id, and open any commit to see its
-diff file by file. Right-click a commit to revert or tag it, or to amend or
+diff file by file. The graph beside the commits shows where branches split
+and merge. Right-click a commit to revert or tag it, or to amend or
 undo it if it's the last one. To cherry-pick, right-click a branch or tag,
 choose **Show history**, then right-click the commit there. The **Changes**
 view stages, unstages and reverts files and commits, or commits and pushes
