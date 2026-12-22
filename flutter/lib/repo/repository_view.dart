@@ -465,6 +465,7 @@ class RepositoryViewState extends State<RepositoryView> {
   /// Runs a stash action, one at a time, then reloads. True on success.
   Future<bool> _runStash(Future<void> Function() action) async {
     if (_isStashBusy) return false;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
     setState(() => _isStashBusy = true);
     var ok = false;
     try {

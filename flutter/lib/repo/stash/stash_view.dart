@@ -302,6 +302,7 @@ class _StashViewState extends State<StashView> {
         children: [
           SelectableText(
             stash.message,
+            minLines: 1,
             maxLines: 2,
             style: TextStyle(
               fontSize: 18,

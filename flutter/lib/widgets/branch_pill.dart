@@ -220,20 +220,16 @@ class _BranchPillState extends State<BranchPill> {
               ),
             ),
           ),
-          // Its label needs a limited width.
-          SizedBox(
-            width: 44,
-            child: SubmenuButton(
-              submenuIcon: const WidgetStatePropertyAll(SizedBox.shrink()),
-              menuChildren: _worktreeActions(worktree),
-              child: Icon(
-                Icons.more_horiz,
-                size: 16,
-                color: b.muted,
-                semanticLabel: translate('bs_more'),
-              ),
+          // Not a SubmenuButton: that opens on hover, so a click closes it.
+          MenuAnchor(
+            menuChildren: _worktreeActions(worktree),
+            builder: (context, menu, _) => IconButton(
+              tooltip: translate('bs_more'),
+              icon: Icon(Icons.more_horiz, size: 16, color: b.muted),
+              onPressed: () => menu.isOpen ? menu.close() : menu.open(),
             ),
           ),
+          const SizedBox(width: 8),
         ],
       ),
     );
