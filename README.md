@@ -1,7 +1,7 @@
 # Branchi — a free, open-source git client for Windows, macOS and Linux
 
 <p align="center">
-  <img src="docs/branchi-demo.gif" width="820" alt="Branchi git client tour: update all repositories in a folder, activity reports, history with branch folders, the branch menu, activity log, changes, editor, terminal and keyboard shortcuts" />
+  <img src="docs/branchi-demo.gif" width="820" alt="Branchi git client tour: update all repositories in a folder, history, worktrees, changes, stashes, activity reports, editor, terminal and the light theme" />
 </p>
 
 **Branchi** is a free and open-source (MIT) desktop git client for Windows, macOS and Linux with a **Rust** core
