@@ -47,7 +47,7 @@ That is what Branchi is being built for.
 - Tick exactly the files to commit, staged or not, as a list or grouped by
   directory; ignored files can be shown and committed too
 - Fetch, pull (fast-forward) and push, plus remote management
-- HTTP/HTTPS proxy for git, for all repositories or per repository
+- HTTP, HTTPS or SOCKS5 proxy (e.g. `ssh -D`) for git, for all repositories or per repository
 - Auto-pull branch watcher that keeps the current branch up to date
 - Tabs for several repositories, restored on the next launch
 - Update all repositories in a folder at once, safely

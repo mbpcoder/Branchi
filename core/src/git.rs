@@ -3,6 +3,7 @@
 //! opening/cloning repos, status, history, diffs, branches, staging and
 //! committing.
 
+use crate::socks::{is_socks_scheme, SocksBridge, SocksProxy};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use git2::{Diff, DiffOptions, Repository, StatusOptions};
@@ -259,6 +260,7 @@ impl GitRepo {
     pub fn clone(url: &str, path: impl AsRef<Path>) -> Result<Self> {
         let config = git2::Config::open_default().ok();
 
+        let proxy = Proxy::find(config.as_ref(), None, url)?;
         let mut callbacks = git2::RemoteCallbacks::new();
         callbacks.credentials(|url, username, allowed| {
             remote_credentials(config.as_ref(), url, username, allowed)
@@ -266,12 +268,13 @@ impl GitRepo {
 
         let mut fetch_options = git2::FetchOptions::new();
         fetch_options.remote_callbacks(callbacks);
-        fetch_options.proxy_options(proxy_options());
+        fetch_options.proxy_options(proxy.options());
 
         let repo = git2::build::RepoBuilder::new()
             .fetch_options(fetch_options)
             .clone(url, path.as_ref())
-            .with_context(|| format!("failed to clone {url} into {}", path.as_ref().display()))?;
+            .with_context(|| format!("failed to clone {url} into {}", path.as_ref().display()))
+            .map_err(|e| proxy.explain(e))?;
         Ok(Self { repo })
     }
 
@@ -994,6 +997,7 @@ impl GitRepo {
             .find_remote(&remote_name)
             .with_context(|| format!("remote not found: {remote_name}"))?;
 
+        let proxy = self.proxy_for(&remote, true)?;
         let rejected = std::cell::RefCell::new(None::<String>);
         let mut callbacks = git2::RemoteCallbacks::new();
         callbacks.credentials(|url, username, allowed| {
@@ -1009,12 +1013,13 @@ impl GitRepo {
         });
         let mut push_options = git2::PushOptions::new();
         push_options.remote_callbacks(callbacks);
-        push_options.proxy_options(proxy_options());
+        push_options.proxy_options(proxy.options());
 
         let refspec = format!(":refs/heads/{branch_name}");
         remote
             .push(&[refspec.as_str()], Some(&mut push_options))
-            .with_context(|| format!("failed to delete {branch_name} on {remote_name}"))?;
+            .with_context(|| format!("failed to delete {branch_name} on {remote_name}"))
+            .map_err(|e| proxy.explain(e))?;
         drop(push_options);
         if let Some(message) = rejected.into_inner() {
             anyhow::bail!("{remote_name} refused to delete {branch_name}: {message}");
@@ -1086,6 +1091,7 @@ impl GitRepo {
             .find_remote(remote_name)
             .with_context(|| format!("remote not found: {remote_name}"))?;
 
+        let proxy = self.proxy_for(&remote, false)?;
         let mut callbacks = git2::RemoteCallbacks::new();
         callbacks.credentials(|url, username, allowed| {
             self.credentials_callback(url, username, allowed)
@@ -1093,7 +1099,7 @@ impl GitRepo {
 
         let mut fetch_options = git2::FetchOptions::new();
         fetch_options.remote_callbacks(callbacks);
-        fetch_options.proxy_options(proxy_options());
+        fetch_options.proxy_options(proxy.options());
         if prune_on_fetch() {
             // Drop remote-tracking branches deleted on the server.
             fetch_options.prune(git2::FetchPrune::On);
@@ -1101,7 +1107,8 @@ impl GitRepo {
 
         remote
             .fetch(&[] as &[&str], Some(&mut fetch_options), None)
-            .with_context(|| format!("failed to fetch remote: {remote_name}"))?;
+            .with_context(|| format!("failed to fetch remote: {remote_name}"))
+            .map_err(|e| proxy.explain(e))?;
         Ok(())
     }
 
@@ -1222,6 +1229,7 @@ impl GitRepo {
             .find_remote(&remote_name)
             .with_context(|| format!("remote not found: {remote_name}"))?;
 
+        let proxy = self.proxy_for(&remote, true)?;
         let mut callbacks = git2::RemoteCallbacks::new();
         callbacks.credentials(|url, username, allowed| {
             self.credentials_callback(url, username, allowed)
@@ -1229,12 +1237,13 @@ impl GitRepo {
 
         let mut push_options = git2::PushOptions::new();
         push_options.remote_callbacks(callbacks);
-        push_options.proxy_options(proxy_options());
+        push_options.proxy_options(proxy.options());
 
         let refspec = format!("{refname}:{refname}");
         remote
             .push(&[refspec.as_str()], Some(&mut push_options))
-            .with_context(|| format!("failed to push branch: {name}"))?;
+            .with_context(|| format!("failed to push branch: {name}"))
+            .map_err(|e| proxy.explain(e))?;
         Ok(())
     }
 
@@ -1778,6 +1787,13 @@ impl GitRepo {
         write_proxy(&mut self.local_config()?, value.as_deref())
     }
 
+    /// The proxy to fetch from or `push` to `remote` with.
+    fn proxy_for(&self, remote: &git2::Remote, push: bool) -> Result<Proxy> {
+        let url = remote.pushurl().filter(|_| push).or(remote.url());
+        let config = self.repo.config().ok();
+        Proxy::find(config.as_ref(), remote.name(), url.unwrap_or_default())
+    }
+
     fn local_config(&self) -> Result<git2::Config> {
         Ok(self.repo.config()?.open_level(git2::ConfigLevel::Local)?)
     }
@@ -1830,23 +1846,117 @@ fn normalize_proxy_url(url: &str) -> Result<String> {
     let url = url.trim();
     let (scheme, rest) = url.split_once("://").unwrap_or(("http", url));
     let scheme = scheme.to_ascii_lowercase();
-    if scheme != "http" && scheme != "https" {
-        anyhow::bail!("only http:// and https:// proxies are supported");
+    if !(scheme == "http" || scheme == "https" || is_socks_scheme(&scheme)) {
+        anyhow::bail!("only http://, https:// and socks5:// proxies are supported");
     }
     let authority = rest.split('/').next().unwrap_or_default();
     let host = authority.rsplit('@').next().unwrap_or_default();
     if host.is_empty() || host.starts_with(':') || rest.contains(char::is_whitespace) {
         anyhow::bail!("invalid proxy address");
     }
-    Ok(format!("{scheme}://{rest}"))
+    let url = format!("{scheme}://{rest}");
+    if is_socks_scheme(&scheme) && SocksProxy::parse(&url).is_none() {
+        anyhow::bail!("invalid proxy address");
+    }
+    Ok(url)
 }
 
-/// Makes libgit2 use the proxy from the git config (or, like git itself, the
-/// `https_proxy` environment variables). By default it uses none.
-fn proxy_options<'a>() -> git2::ProxyOptions<'a> {
-    let mut options = git2::ProxyOptions::new();
-    options.auto();
-    options
+/// The proxy for one git operation. libgit2 uses none by default.
+///
+/// Outside Windows, libgit2 connects to plain `http://` remotes directly
+/// whatever the proxy; only `https://` ones go through it.
+struct Proxy {
+    /// Set for a SOCKS proxy; libgit2 finds and uses other ones by itself.
+    bridge: Option<SocksBridge>,
+}
+
+impl Proxy {
+    /// The proxy to reach `url`, the address of `remote` (`None` for a
+    /// clone).
+    fn find(config: Option<&git2::Config>, remote: Option<&str>, url: &str) -> Result<Self> {
+        let bridge = match configured_proxy(config, remote, url) {
+            Some(proxy) if is_socks_url(&proxy) => {
+                let proxy = SocksProxy::parse(&proxy).context("invalid SOCKS proxy address")?;
+                Some(SocksBridge::start(proxy).context("failed to use the SOCKS proxy")?)
+            }
+            _ => None,
+        };
+        Ok(Self { bridge })
+    }
+
+    fn options<'a>(&self) -> git2::ProxyOptions<'a> {
+        let mut options = git2::ProxyOptions::new();
+        match &self.bridge {
+            Some(bridge) => options.url(&bridge.url()),
+            None => options.auto(),
+        };
+        options
+    }
+
+    /// Puts the SOCKS proxy's own error, if any, in front of `error`.
+    fn explain(&self, error: anyhow::Error) -> anyhow::Error {
+        match self.bridge.as_ref().and_then(SocksBridge::error) {
+            Some(message) => error.context(message),
+            None => error,
+        }
+    }
+}
+
+fn is_socks_url(url: &str) -> bool {
+    url.split_once("://")
+        .is_some_and(|(scheme, _)| is_socks_scheme(scheme))
+}
+
+/// The proxy setting that applies to `url`, looked up in the same places
+/// and order as libgit2: `remote.<name>.proxy`, `http.<url>.proxy` (the
+/// longest match), `http.proxy`, then the environment.
+fn configured_proxy(
+    config: Option<&git2::Config>,
+    remote: Option<&str>,
+    url: &str,
+) -> Option<String> {
+    let get = |key: &str| config.and_then(|config| config.get_string(key).ok());
+    if let Some(proxy) = remote.and_then(|name| get(&format!("remote.{name}.proxy"))) {
+        return Some(proxy);
+    }
+
+    let (scheme, rest) = url.split_once("://")?;
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let address = authority.rsplit('@').next().unwrap_or_default();
+    let mut path = path.to_string();
+    loop {
+        if let Some(proxy) = get(&format!("http.{scheme}://{address}{path}.proxy")) {
+            return Some(proxy);
+        }
+        if path.is_empty() {
+            break;
+        }
+        if path.ends_with('/') {
+            path.pop();
+        } else {
+            path.truncate(path.rfind('/').map_or(0, |slash| slash + 1));
+        }
+    }
+    if let Some(proxy) = get(PROXY_KEY) {
+        return Some(proxy);
+    }
+
+    let env = |name: &str| {
+        std::env::var(name)
+            .or_else(|_| std::env::var(name.to_uppercase()))
+            .ok()
+    };
+    let proxy = env(&format!("{scheme}_proxy"))?;
+    let host = address.split(':').next().unwrap_or_default();
+    let bypassed = env("no_proxy").unwrap_or_default().split(',').any(|entry| {
+        let entry = entry.trim().trim_start_matches('.');
+        entry == "*"
+            || (!entry.is_empty() && (host == entry || host.ends_with(&format!(".{entry}"))))
+    });
+    (!bypassed).then_some(proxy)
 }
 
 /// Reads the `user.name`/`user.email` identity from git's global config
@@ -3098,7 +3208,7 @@ mod tests {
         assert_eq!(proxy.url.as_deref(), Some("http://proxy.example:8080"));
 
         // An invalid address leaves the current one alone.
-        for bad in ["", "socks5://localhost:1080", "http://", ":8080", "a b"] {
+        for bad in ["", "socks4://localhost:1080", "socks5://localhost:x", "http://", ":8080", "a b"] {
             assert!(repo.set_proxy(ProxyMode::Custom, bad).is_err(), "{bad}");
         }
         assert_eq!(repo.proxy().unwrap(), proxy);
@@ -3139,6 +3249,45 @@ mod tests {
         assert!(
             request.starts_with("CONNECT git.invalid:443"),
             "unexpected request: {request}"
+        );
+    }
+
+    #[test]
+    fn proxy_lookup_follows_libgit2() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        let mut config = repo.local_config().unwrap();
+        let url = "https://me@git.example/team/app.git";
+        let find = |config: &git2::Config| configured_proxy(Some(config), Some("origin"), url);
+
+        for (key, value) in [
+            ("http.proxy", "socks5://all"),
+            ("http.https://git.example.proxy", "socks5://host"),
+            ("http.https://git.example/team/.proxy", ""),
+            ("remote.origin.proxy", "socks5://remote"),
+        ] {
+            config.set_str(key, value).unwrap();
+            assert_eq!(find(&config).as_deref(), Some(value));
+        }
+    }
+
+    #[test]
+    fn socks_proxy_errors_are_reported() {
+        // A port nothing listens on.
+        let port = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        repo.add_remote("origin", "https://git.invalid/repo.git")
+            .unwrap();
+        repo.set_proxy(ProxyMode::Custom, &format!("socks5://127.0.0.1:{port}"))
+            .unwrap();
+        let error = repo.fetch_remote_for_branch("origin/main").unwrap_err();
+        assert!(
+            error.to_string().starts_with("SOCKS proxy: cannot reach"),
+            "{error:?}"
         );
     }
 

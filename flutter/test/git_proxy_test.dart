@@ -45,7 +45,7 @@ void main() {
 
     await tester.tap(find.text('Custom'));
     await tester.pump();
-    await tester.enterText(find.byType(TextField), 'socks5://localhost:1080');
+    await tester.enterText(find.byType(TextField), 'socks4://localhost:1080');
     await tester.pump();
     await tester.tap(find.text('Save'));
     await settle(tester);

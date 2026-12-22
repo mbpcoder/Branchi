@@ -13,6 +13,7 @@ pub mod fs_ops;
 pub mod git;
 pub mod logging;
 pub mod merge;
+mod socks;
 
 pub fn welcome_message() -> String {
     "Welcome to Branchi".to_string()

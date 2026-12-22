@@ -106,7 +106,8 @@ const Map<String, Map<String, String>> translations = {
     'settings_proxy_description':
         'Used by fetch, pull, push and clone in every repository without a proxy of its own. Saved as http.proxy in your global git config, so other git tools use it too.',
     'proxy_address': 'Proxy address',
-    'proxy_http_only': 'HTTP and HTTPS proxies only. SSH remotes connect directly.',
+    'proxy_supported':
+        'HTTP, HTTPS and SOCKS5 proxies, e.g. socks5://127.0.0.1:1080 for ssh -D. Used for https:// remotes only.',
     'proxy_mode_inherit': 'Global',
     'proxy_mode_custom': 'Custom',
     'proxy_mode_none': 'None',
@@ -591,7 +592,8 @@ const Map<String, Map<String, String>> translations = {
     'settings_proxy_description':
         'يُستخدم للجلب والسحب والدفع والاستنساخ في كل مستودع ليس له وكيل خاص به. يُحفظ باسم http.proxy في إعدادات Git العامة، لذا تستخدمه أدوات Git الأخرى أيضًا.',
     'proxy_address': 'عنوان الوكيل',
-    'proxy_http_only': 'وكلاء HTTP وHTTPS فقط. تتصل مستودعات SSH البعيدة مباشرة.',
+    'proxy_supported':
+        'وكلاء HTTP وHTTPS وSOCKS5، مثل socks5://127.0.0.1:1080 مع ssh -D. تُستخدم مع عناوين https:// فقط.',
     'proxy_mode_inherit': 'عام',
     'proxy_mode_custom': 'مخصص',
     'proxy_mode_none': 'بدون',
@@ -1075,8 +1077,8 @@ const Map<String, Map<String, String>> translations = {
     'settings_proxy_description':
         'برای فچ، پول، پوش و کلون در همهٔ مخزن‌هایی که پروکسی خودشان را ندارند استفاده می‌شود. به‌صورت http.proxy در پیکربندی سراسری Git ذخیره می‌شود، پس ابزارهای دیگر Git هم از آن استفاده می‌کنند.',
     'proxy_address': 'آدرس پروکسی',
-    'proxy_http_only':
-        'فقط پروکسی‌های HTTP و HTTPS. ریموت‌های SSH مستقیم وصل می‌شوند.',
+    'proxy_supported':
+        'پروکسی‌های HTTP، HTTPS و SOCKS5، مثلاً socks5://127.0.0.1:1080 برای ssh -D. فقط برای ریموت‌های https:// استفاده می‌شود.',
     'proxy_mode_inherit': 'سراسری',
     'proxy_mode_custom': 'سفارشی',
     'proxy_mode_none': 'بدون پروکسی',

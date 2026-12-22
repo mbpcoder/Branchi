@@ -94,7 +94,7 @@ class _ProxySectionState extends State<ProxySection> {
         ),
         const SizedBox(height: 8),
         Text(
-          _error ?? translate('proxy_http_only'),
+          _error ?? translate('proxy_supported'),
           style: TextStyle(
             fontSize: 12,
             color: _error == null ? b.muted : b.del,

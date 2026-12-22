@@ -85,7 +85,7 @@ class _RepoProxyFormState extends State<RepoProxyForm> {
           : translate(
               'proxy_inherit_url',
             ).replaceAll('{url}', proxyDisplayUrl(_globalUrl!)),
-    RepoProxyMode.custom => translate('proxy_http_only'),
+    RepoProxyMode.custom => translate('proxy_supported'),
     RepoProxyMode.none => translate('proxy_none_hint'),
   };
 
