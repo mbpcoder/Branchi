@@ -1216,10 +1216,11 @@ impl GitRepo {
         Ok(())
     }
 
-    /// Pushes local branch `name` to its upstream's remote. A branch without
-    /// an upstream is published: pushed under its own name to `remote` (or
-    /// the default one, see [`publish_remote`](Self::publish_remote)), which
-    /// it tracks from then on.
+    /// Pushes local branch `name` under its own name to `remote`, or to its
+    /// upstream's remote when that is `None`. A branch without an upstream is
+    /// published: it tracks the remote it's pushed to (by default
+    /// [`publish_remote`](Self::publish_remote)) from then on. An upstream it
+    /// already has is kept.
     pub fn push(&self, name: &str, remote: Option<&str>) -> Result<()> {
         let branch = self
             .repo
@@ -1235,9 +1236,9 @@ impl GitRepo {
             None => None,
         };
         let publish = upstream.is_none();
-        let remote = match (upstream, remote) {
-            (Some(remote), _) => remote,
-            (None, Some(remote)) => remote.to_string(),
+        let remote = match (remote, upstream) {
+            (Some(remote), _) => remote.to_string(),
+            (None, Some(remote)) => remote,
             (None, None) => self.publish_remote()?,
         };
 
@@ -1917,6 +1918,50 @@ impl GitRepo {
     pub fn set_remote_url(&self, name: &str, url: &str) -> Result<()> {
         self.repo.remote_set_url(name, url)?;
         self.repo.remote_set_pushurl(name, Some(url))?;
+        Ok(())
+    }
+
+    /// Renames remote `name` to `new_name`, with its remote-tracking branches
+    /// and everything in the repository's config that refers to it, like
+    /// `git remote rename`.
+    pub fn rename_remote(&self, name: &str, new_name: &str) -> Result<()> {
+        self.repo.remote_rename(name, new_name)?;
+
+        // libgit2 leaves the rest to us: fetch refspecs other than the
+        // default one (e.g. of a single-branch clone) ...
+        let old_refs = format!(":refs/remotes/{name}/");
+        let new_refs = format!(":refs/remotes/{new_name}/");
+        let remote = self.repo.find_remote(new_name)?;
+        let refspecs: Vec<String> = remote
+            .fetch_refspecs()?
+            .iter()
+            .flatten()
+            .map(str::to_string)
+            .collect();
+        let mut config = self.local_config()?;
+        if refspecs.iter().any(|spec| spec.contains(&old_refs)) {
+            let key = format!("remote.{new_name}.fetch");
+            config.remove_multivar(&key, ".*")?;
+            for spec in &refspecs {
+                // Matches no existing value, so it's added.
+                config.set_multivar(&key, "^$", &spec.replace(&old_refs, &new_refs))?;
+            }
+        }
+
+        // ... and the settings for pushing somewhere else than the upstream.
+        let mut push_keys = Vec::new();
+        config
+            .entries(Some(r"^(branch\..+\.pushremote|remote\.pushdefault)$"))?
+            .for_each(|entry| {
+                if let (Some(key), Some(value)) = (entry.name(), entry.value()) {
+                    if value == name {
+                        push_keys.push(key.to_string());
+                    }
+                }
+            })?;
+        for key in push_keys {
+            config.set_str(&key, new_name)?;
+        }
         Ok(())
     }
 
@@ -2783,6 +2828,31 @@ mod tests {
     }
 
     #[test]
+    fn push_to_another_remote_keeps_the_upstream() {
+        let (_sd, server, _ld, local_repo) = remote_with_feature();
+        let other_dir = tempfile::tempdir().unwrap();
+        let other = git2::Repository::init_bare(other_dir.path()).unwrap();
+        local_repo
+            .add_remote("backup", other_dir.path().to_str().unwrap())
+            .unwrap();
+        let before = server.refname_to_id("refs/heads/master").unwrap();
+        commit_all(&local_repo, "b");
+        let tip = local_repo.repo.head().unwrap().target().unwrap();
+
+        local_repo.push("master", Some("backup")).unwrap();
+        assert_eq!(other.refname_to_id("refs/heads/master").unwrap(), tip);
+        assert_eq!(server.refname_to_id("refs/heads/master").unwrap(), before);
+        assert_eq!(
+            local_repo.upstream_name("master").as_deref(),
+            Some("origin/master")
+        );
+
+        // An ordinary push still goes to the upstream.
+        local_repo.push("master", None).unwrap();
+        assert_eq!(server.refname_to_id("refs/heads/master").unwrap(), tip);
+    }
+
+    #[test]
     fn unstage_works_before_the_first_commit() {
         let dir = tempfile::tempdir().unwrap();
         let repo = GitRepo::init(dir.path()).unwrap();
@@ -3521,6 +3591,94 @@ mod tests {
 
         repo.remove_remote("origin").unwrap();
         assert!(repo.remotes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn rename_remote_moves_branches_and_config() {
+        let (_sd, server, _ld, local_repo) = remote_with_feature();
+        let set = |key: &str, value: &str| {
+            let mut config = local_repo.local_config().unwrap();
+            config.set_str(key, value).unwrap();
+        };
+        let get = |key: &str| {
+            let config = local_repo.local_config().unwrap();
+            config.get_string(key).unwrap()
+        };
+        set("branch.master.pushRemote", "origin");
+        set("branch.other.pushRemote", "elsewhere");
+        set("remote.pushDefault", "origin");
+
+        local_repo.rename_remote("origin", "upstream").unwrap();
+
+        let remotes = local_repo.remotes().unwrap();
+        assert_eq!(remotes.len(), 1);
+        assert_eq!(remotes[0].name, "upstream");
+        assert_eq!(
+            local_repo.upstream_name("master").as_deref(),
+            Some("upstream/master")
+        );
+        assert!(local_repo
+            .repo
+            .find_reference("refs/remotes/origin/feature")
+            .is_err());
+        assert_eq!(get("branch.master.pushRemote"), "upstream");
+        assert_eq!(get("branch.other.pushRemote"), "elsewhere");
+        assert_eq!(get("remote.pushDefault"), "upstream");
+
+        commit_all(&local_repo, "b");
+        local_repo.push("master", None).unwrap();
+        assert_eq!(
+            server.refname_to_id("refs/heads/master").ok(),
+            local_repo.repo.head().unwrap().target()
+        );
+    }
+
+    #[test]
+    fn rename_remote_moves_custom_refspecs() {
+        let (_sd, _server, _ld, local_repo) = remote_with_feature();
+        let specs = |remote: &str| -> Vec<String> {
+            let remote = local_repo.repo.find_remote(remote).unwrap();
+            let specs = remote.fetch_refspecs().unwrap();
+            specs.iter().flatten().map(str::to_string).collect()
+        };
+        let mut config = local_repo.local_config().unwrap();
+        config
+            .set_str(
+                "remote.origin.fetch",
+                "+refs/heads/master:refs/remotes/origin/master",
+            )
+            .unwrap();
+        local_repo
+            .repo
+            .remote_add_fetch("origin", "+refs/heads/feature:refs/remotes/origin/feature")
+            .unwrap();
+
+        local_repo.rename_remote("origin", "upstream").unwrap();
+        assert_eq!(
+            specs("upstream"),
+            [
+                "+refs/heads/master:refs/remotes/upstream/master",
+                "+refs/heads/feature:refs/remotes/upstream/feature",
+            ]
+        );
+    }
+
+    #[test]
+    fn rename_remote_refuses_a_taken_or_invalid_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        repo.add_remote("one", "https://example.com/1.git").unwrap();
+        repo.add_remote("two", "https://example.com/2.git").unwrap();
+        for bad in ["two", "", "a b", "a..b"] {
+            assert!(repo.rename_remote("one", bad).is_err(), "{bad}");
+        }
+        let names: Vec<_> = repo
+            .remotes()
+            .unwrap()
+            .into_iter()
+            .map(|r| r.name)
+            .collect();
+        assert_eq!(names, ["one", "two"]);
     }
 
     #[test]

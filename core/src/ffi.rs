@@ -544,8 +544,9 @@ pub unsafe extern "C" fn branchi_ignored(
     result_to_json_c_string(GitRepo::open(&path).and_then(|repo| repo.ignored(&folder)))
 }
 
-/// Pushes local branch `name` to its upstream's remote. Without an upstream
-/// it is published to `remote`, or to the default remote when that is null.
+/// Pushes local branch `name` to `remote`, or to its upstream's remote when
+/// that is null. Without an upstream it is published: it tracks `remote` (or
+/// the default remote) from then on.
 /// Returns `{"ok": null}` or `{"error": "..."}`.
 ///
 /// # Safety
@@ -614,6 +615,24 @@ pub unsafe extern "C" fn branchi_set_remote_url(
     let name = c_str_to_string(name);
     let url = c_str_to_string(url);
     let result = GitRepo::open(&path).and_then(|repo| repo.set_remote_url(&name, &url));
+    result_to_c_string(result)
+}
+
+/// Renames remote `name` to `new_name` in the repository at `path`.
+///
+/// # Safety
+/// `path`, `name`, and `new_name` must be valid, NUL-terminated UTF-8 C
+/// strings that outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_rename_remote(
+    path: *const c_char,
+    name: *const c_char,
+    new_name: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let name = c_str_to_string(name);
+    let new_name = c_str_to_string(new_name);
+    let result = GitRepo::open(&path).and_then(|repo| repo.rename_remote(&name, &new_name));
     result_to_c_string(result)
 }
 

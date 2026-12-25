@@ -175,6 +175,7 @@ const Map<String, String> ptTranslations = {
   'bs_checkout': 'Checkout',
   'bs_update': 'Atualizar',
   'bs_push': 'Push',
+  'bs_push_to': 'Push para…',
   'bs_auto_refresh_off': 'Atualização automática: desligada',
   'bs_auto_refresh_every': 'Atualização automática: a cada {interval}',
   'bs_git_config': 'Configuração do Git…',

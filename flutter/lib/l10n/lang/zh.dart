@@ -175,6 +175,7 @@ const Map<String, String> zhTranslations = {
   'bs_checkout': '检出',
   'bs_update': '更新',
   'bs_push': '推送',
+  'bs_push_to': '推送到…',
   'bs_auto_refresh_off': '自动刷新：关闭',
   'bs_auto_refresh_every': '自动刷新：每 {interval}',
   'bs_git_config': 'Git 配置…',

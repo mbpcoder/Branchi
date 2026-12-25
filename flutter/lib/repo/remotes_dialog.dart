@@ -10,17 +10,27 @@ import 'repo_proxy_form.dart';
 /// The repository's git config: its remotes, with actions to add, edit
 /// (change URL) and remove them, and its proxy. Opened from the gear icon in
 /// the repository toolbar and from the branches sidebar's menu.
-Future<void> showRemotesDialog(BuildContext context, String repoPath) {
+///
+/// [onChanged] runs after each change to the remotes.
+Future<void> showRemotesDialog(
+  BuildContext context,
+  String repoPath, {
+  VoidCallback? onChanged,
+}) {
   return showDialog<void>(
     context: context,
-    builder: (context) => _RemotesDialog(repoPath: repoPath),
+    builder: (context) => _RemotesDialog(
+      repoPath: repoPath,
+      onChanged: onChanged,
+    ),
   );
 }
 
 class _RemotesDialog extends StatefulWidget {
-  const _RemotesDialog({required this.repoPath});
+  const _RemotesDialog({required this.repoPath, this.onChanged});
 
   final String repoPath;
+  final VoidCallback? onChanged;
 
   @override
   State<_RemotesDialog> createState() => _RemotesDialogState();
@@ -72,7 +82,6 @@ class _RemotesDialogState extends State<_RemotesDialog> {
             children: [
               TextFormField(
                 controller: nameController,
-                enabled: !isEdit,
                 decoration: InputDecoration(labelText: translate('remote_name')),
                 validator: (value) => (value == null || value.trim().isEmpty)
                     ? translate('remote_name_required')
@@ -110,16 +119,36 @@ class _RemotesDialogState extends State<_RemotesDialog> {
     if (result == null) return;
     final (name, url) = result;
 
-    final action = isEdit
-        ? GitActions.setRemoteUrl(widget.repoPath, name, url)
-        : GitActions.addRemote(widget.repoPath, name, url);
-    final actionResult = await action;
+    final actionResult = isEdit
+        ? await _saveRemote(existing, name, url)
+        : await GitActions.addRemote(widget.repoPath, name, url);
+    await _afterChange(actionResult);
+  }
+
+  /// Applies what changed: the name first, then the URL.
+  Future<GitActionResult> _saveRemote(
+    RemoteEntry existing,
+    String name,
+    String url,
+  ) async {
+    if (name != existing.name) {
+      final renamed =
+          await GitActions.renameRemote(widget.repoPath, existing.name, name);
+      if (!renamed.isSuccess) return renamed;
+    }
+    if (url == existing.url) return const GitActionResult.success();
+    return GitActions.setRemoteUrl(widget.repoPath, name, url);
+  }
+
+  /// Shows [result]'s error, if any, and reloads: a failed edit can still
+  /// have renamed the remote.
+  Future<void> _afterChange(GitActionResult result) async {
+    widget.onChanged?.call();
     if (!mounted) return;
-    if (!actionResult.isSuccess) {
+    if (!result.isSuccess) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(actionResult.error!)),
+        SnackBar(content: Text(result.error!)),
       );
-      return;
     }
     await _load();
   }
@@ -147,15 +176,9 @@ class _RemotesDialogState extends State<_RemotesDialog> {
     );
     if (confirmed != true) return;
 
-    final result = await GitActions.removeRemote(widget.repoPath, remote.name);
-    if (!mounted) return;
-    if (!result.isSuccess) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(result.error!)),
-      );
-      return;
-    }
-    await _load();
+    await _afterChange(
+      await GitActions.removeRemote(widget.repoPath, remote.name),
+    );
   }
 
   @override

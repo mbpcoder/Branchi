@@ -407,7 +407,9 @@ class _BranchSidebarState extends State<BranchSidebar> {
     }
   }
 
-  Future<void> _push(BranchEntry branch) async {
+  /// Pushes [branch] to its upstream, or with [chooseTarget] to a remote the
+  /// user picks.
+  Future<void> _push(BranchEntry branch, {bool chooseTarget = false}) async {
     final result = await pushBranch(
       context,
       widget.repoPath,
@@ -418,6 +420,7 @@ class _BranchSidebarState extends State<BranchSidebar> {
         remote: remote,
         skipHooks: skipHooks,
       ),
+      chooseTarget: chooseTarget,
     );
     if (!mounted || result == null) return;
     if (result.isSuccess) {
@@ -649,6 +652,12 @@ class _BranchSidebarState extends State<BranchSidebar> {
             child:
                 Text(translate(branch.hasUpstream ? 'bs_push' : 'publish')),
           ),
+        // Publishing asks for the remote already.
+        if (!branch.isRemote && branch.hasUpstream)
+          PopupMenuItem(
+            value: 'push_to',
+            child: Text(translate('bs_push_to')),
+          ),
         PopupMenuItem(value: 'delete', child: Text(translate('bs_delete'))),
       ],
     );
@@ -662,6 +671,9 @@ class _BranchSidebarState extends State<BranchSidebar> {
         break;
       case 'push':
         await _push(branch);
+        break;
+      case 'push_to':
+        await _push(branch, chooseTarget: true);
         break;
       case 'history':
         widget.onShowHistory!(
@@ -759,7 +771,11 @@ class _BranchSidebarState extends State<BranchSidebar> {
         await _selectWatchInterval(position);
         break;
       case 'config':
-        await showRemotesDialog(context, widget.repoPath);
+        await showRemotesDialog(
+          context,
+          widget.repoPath,
+          onChanged: widget.onChanged,
+        );
         break;
       case 'explorer':
         await _openInFileExplorer();

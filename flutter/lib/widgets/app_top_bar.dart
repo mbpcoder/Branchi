@@ -207,7 +207,11 @@ class AppTopBar extends StatelessWidget {
           if (repoPath != null) ...[
             _HoverBox(
               tooltip: translate('bs_git_config'),
-              onTap: () => showRemotesDialog(context, repoPath!),
+              onTap: () => showRemotesDialog(
+                context,
+                repoPath!,
+                onChanged: controller.refresh,
+              ),
               padding: const EdgeInsets.all(6),
               child: Icon(Icons.settings_outlined, size: 16, color: b.muted),
             ),

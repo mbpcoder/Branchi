@@ -213,7 +213,8 @@ remote (`origin`, `upstream`, …) with its own branches, PhpStorm style. Each
 local branch shows how far it is ahead of or behind the base branch (`main`
 by default, or any branch you pick). Right-click a branch to check it out,
 update it, merge it into the current branch, rebase onto it, merge the base
-branch into it, start a new branch from it, push it or delete it. Deleting a
+branch into it, start a new branch from it, push it or delete it. **Push to…**
+pushes it to another remote without changing the one it tracks. Deleting a
 remote branch deletes it on the server; deleting a local branch with commits
 that aren't in the base branch asks a second time and says how many commits
 would be lost.
