@@ -175,6 +175,7 @@ const Map<String, String> ruTranslations = {
   'bs_checkout': 'Переключиться',
   'bs_update': 'Обновить',
   'bs_push': 'Push',
+  'bs_push_to': 'Push в…',
   'bs_auto_refresh_off': 'Автообновление: выкл.',
   'bs_auto_refresh_every': 'Автообновление, интервал: {interval}',
   'bs_git_config': 'Конфигурация Git…',

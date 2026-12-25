@@ -175,6 +175,7 @@ const Map<String, String> jaTranslations = {
   'bs_checkout': 'チェックアウト',
   'bs_update': '更新',
   'bs_push': 'プッシュ',
+  'bs_push_to': 'プッシュ先を選択…',
   'bs_auto_refresh_off': '自動更新：オフ',
   'bs_auto_refresh_every': '自動更新：{interval}ごと',
   'bs_git_config': 'Git の設定…',

@@ -478,6 +478,9 @@ class GitFfi {
             lib.lookupFunction<_SetRemoteUrlNative, _SetRemoteUrlDart>(
           'branchi_set_remote_url',
         ),
+        _renameRemote = lib.lookupFunction<_Strings3, _Strings3>(
+          'branchi_rename_remote',
+        ),
         _removeRemote =
             lib.lookupFunction<_RemoveRemoteNative, _RemoveRemoteDart>(
           'branchi_remove_remote',
@@ -619,6 +622,7 @@ class GitFfi {
   final _RemotesDart _remotes;
   final _AddRemoteDart _addRemote;
   final _SetRemoteUrlDart _setRemoteUrl;
+  final _Strings3 _renameRemote;
   final _RemoveRemoteDart _removeRemote;
   final _GlobalConfigGetDart _globalConfigGet;
   final _GlobalConfigSetDart _globalConfigSet;
@@ -1149,8 +1153,9 @@ class GitFfi {
   List<dynamic> ignored(String path, String folder) =>
       _withStrings([path, folder], (p) => _consumeJsonList(_ignored(p[0], p[1])));
 
-  /// Pushes local branch [name] to its upstream's remote, or publishes it
-  /// to [remote] (null for the default one) when it has no upstream.
+  /// Pushes local branch [name] to [remote], or to its upstream's remote
+  /// when null. Without an upstream it's published there (null for the
+  /// default remote).
   /// Throws a [GitFfiException] on failure.
   void push(
     String path,
@@ -1364,6 +1369,14 @@ class GitFfi {
       malloc.free(urlPtr);
     }
   }
+
+  /// Renames remote [name] to [newName]. Returns null on success, or an
+  /// error message on failure.
+  String? renameRemote(String path, String name, String newName) =>
+      _withStrings(
+        [path, name, newName],
+        (p) => _consumeError(_renameRemote(p[0], p[1], p[2])),
+      );
 
   /// Removes remote [name]. Returns null on success, or an error message on
   /// failure.

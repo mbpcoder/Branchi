@@ -5,9 +5,14 @@ import 'git_actions.dart';
 import 'hooks/hook_failure.dart';
 import 'models.dart';
 
-/// The remote to push to: the only one, or the one the user picks. Null
-/// when cancelled or when there is none, which is shown.
-Future<String?> chooseRemote(BuildContext context, String repo) async {
+/// The remote to push to: the only one, or the one the user picks. With
+/// [alwaysAsk] the only one is shown to pick too. Null when cancelled or
+/// when there is none, which is shown.
+Future<String?> chooseRemote(
+  BuildContext context,
+  String repo, {
+  bool alwaysAsk = false,
+}) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
   void show(String text) =>
       messenger?.showSnackBar(SnackBar(content: Text(text)));
@@ -23,7 +28,7 @@ Future<String?> chooseRemote(BuildContext context, String repo) async {
     show(translate('choose_remote_none'));
     return null;
   }
-  if (remotes.length == 1) return remotes.single.name;
+  if (remotes.length == 1 && !alwaysAsk) return remotes.single.name;
   if (!context.mounted) return null;
   return showDialog<String>(
     context: context,
@@ -48,16 +53,18 @@ Future<String?> chooseRemote(BuildContext context, String repo) async {
 }
 
 /// Pushes [branch] with [push], first asking for a remote when it's new
-/// and has to be published. Null when cancelled, or when a hook refused it.
+/// and has to be published, or always with [chooseTarget]. Null when
+/// cancelled, or when a hook refused it.
 Future<GitActionResult?> pushBranch(
   BuildContext context,
   String repo,
   BranchEntry? branch,
-  Future<GitActionResult> Function(String? remote, bool skipHooks) push,
-) async {
+  Future<GitActionResult> Function(String? remote, bool skipHooks) push, {
+  bool chooseTarget = false,
+}) async {
   String? remote;
-  if (branch != null && !branch.hasUpstream) {
-    remote = await chooseRemote(context, repo);
+  if (chooseTarget || (branch != null && !branch.hasUpstream)) {
+    remote = await chooseRemote(context, repo, alwaysAsk: chooseTarget);
     if (remote == null || !context.mounted) return null;
   }
   return runWithHooks(context, (skipHooks) => push(remote, skipHooks));

@@ -547,8 +547,9 @@ class GitActions {
         : GitActionResult.failure(error, hook: hook);
   }
 
-  /// Pushes local branch [name] to its upstream's remote. Without an
-  /// upstream it's published to [remote], or the default one when null.
+  /// Pushes local branch [name] to [remote], or to its upstream's remote
+  /// when null. Without an upstream it's published there (null for the
+  /// default remote).
   static Future<GitActionResult> push(
     String path,
     String name, {
@@ -558,9 +559,11 @@ class GitActions {
     final ffi = GitFfi.instanceOrNull;
     if (ffi == null) return const GitActionResult.failure(_missingLibraryError);
 
-    // Counted before pushing: what the upstream doesn't have yet.
+    // Counted before pushing: what the remote doesn't have yet.
+    final target =
+        remote == null ? '$name@{upstream}' : 'refs/remotes/$remote/$name';
     final (error, hook, stats) = await Isolate.run(() {
-      final stats = _tryStats(ffi, path, '$name@{upstream}', 'refs/heads/$name');
+      final stats = _tryStats(ffi, path, target, 'refs/heads/$name');
       try {
         ffi.push(path, name, remote, skipHooks: skipHooks);
         return (null, null, stats);
@@ -569,7 +572,7 @@ class GitActions {
       }
     });
     ActionLog.instance.record(
-      'push $name',
+      remote == null ? 'push $name' : 'push $name to $remote',
       success: error == null,
       detail: error,
       stats: stats,
@@ -657,6 +660,35 @@ class GitActions {
     return error == null
         ? const GitActionResult.success()
         : GitActionResult.failure(error);
+  }
+
+  /// Renames remote [name] to [newName].
+  static Future<GitActionResult> renameRemote(
+    String path,
+    String name,
+    String newName,
+  ) async {
+    final ffi = GitFfi.instanceOrNull;
+    if (ffi == null) return const GitActionResult.failure(_missingLibraryError);
+
+    final error =
+        await Isolate.run(() => ffi.renameRemote(path, name, newName));
+    ActionLog.instance.record(
+      'rename remote $name -> $newName',
+      success: error == null,
+      detail: error,
+    );
+    if (error != null) return GitActionResult.failure(error);
+
+    // Branches may be compared with one of its branches, saved by name.
+    final base = await BranchBasePrefs.load(path);
+    if (base != null && base.startsWith('$name/')) {
+      await BranchBasePrefs.save(
+        path,
+        '$newName${base.substring(name.length)}',
+      );
+    }
+    return const GitActionResult.success();
   }
 
   /// Removes remote [name].
