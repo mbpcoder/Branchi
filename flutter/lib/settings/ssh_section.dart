@@ -61,9 +61,8 @@ class _SshSectionState extends State<SshSection> {
     });
   }
 
-  void _say(String text) => ScaffoldMessenger.of(
-    context,
-  ).showSnackBar(SnackBar(content: Text(text)));
+  void _say(String text) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
   Future<void> _create() async {
     final created = await showDialog<bool>(
@@ -396,7 +395,9 @@ class _SshHostKeyDialogState extends State<SshHostKeyDialog> {
                   autofocus: widget.existing == null,
                   enabled: widget.existing == null,
                   textDirection: TextDirection.ltr,
-                  decoration: const InputDecoration(hintText: 'git.example.com'),
+                  decoration: const InputDecoration(
+                    hintText: 'git.example.com',
+                  ),
                   onChanged: (_) => setState(() {}),
                 ),
               ),
