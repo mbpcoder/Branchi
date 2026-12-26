@@ -101,6 +101,40 @@ pub struct BlameHunk {
     pub summary: String,
 }
 
+/// Fills in what `commit` changed; nothing for a merge.
+fn count_commit_lines(repo: &Repository, commit: &mut CommitStat) -> Result<()> {
+    if commit.is_merge {
+        return Ok(());
+    }
+    let found = repo.find_commit(git2::Oid::from_str(&commit.id)?)?;
+    let parent_tree = found.parents().next().map(|p| p.tree()).transpose()?;
+    let diff = repo.diff_tree_to_tree(parent_tree.as_ref(), Some(&found.tree()?), None)?;
+    for (index, delta) in diff.deltas().enumerate() {
+        let path = delta
+            .new_file()
+            .path()
+            .or_else(|| delta.old_file().path())
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        // Binary files have no patch, so no line counts.
+        let (additions, deletions) = match git2::Patch::from_diff(&diff, index)? {
+            Some(patch) => {
+                let (_, additions, deletions) = patch.line_stats()?;
+                (additions, deletions)
+            }
+            None => (0, 0),
+        };
+        commit.additions += additions;
+        commit.deletions += deletions;
+        commit.files.push(FileChangeStat {
+            path,
+            additions,
+            deletions,
+        });
+    }
+    Ok(())
+}
+
 /// Lines last changed by commit `id`, all zeros when uncommitted.
 #[derive(Debug, PartialEq)]
 struct BlameRange {
@@ -213,9 +247,14 @@ pub struct DiffFileEntry {
     pub status: FileStatus,
     pub additions: usize,
     pub deletions: usize,
-    /// Unified diff text (git's standard patch format) for this file.
-    pub patch: String,
+    /// Unified diff text (git's standard patch format) for this file; None
+    /// if it was left out for size, see [`GitRepo::commit_file_patch`].
+    pub patch: Option<String>,
 }
+
+/// How much patch text the diff of a commit comes with. Most have far less;
+/// the files of larger ones are read as they're opened.
+const MAX_PATCHES: usize = 1024 * 1024;
 
 /// Lines added/removed in one file by one commit.
 #[derive(Debug, Clone, Serialize)]
@@ -428,18 +467,7 @@ impl GitRepo {
     /// The file-level diff of `commit_id` against its first parent (or the
     /// empty tree, if it's a root commit), one entry per changed file.
     pub fn commit_diff(&self, commit_id: &str) -> Result<Vec<DiffFileEntry>> {
-        let oid = git2::Oid::from_str(commit_id)
-            .with_context(|| format!("invalid commit id: {commit_id}"))?;
-        let commit = self.repo.find_commit(oid)?;
-        let tree = commit.tree()?;
-        let parent_tree = commit.parents().next().map(|p| p.tree()).transpose()?;
-
-        let mut opts = DiffOptions::new();
-        let diff =
-            self.repo
-                .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), Some(&mut opts))?;
-
-        Self::diff_to_file_entries(&diff)
+        self.commit_range_diff(commit_id, commit_id)
     }
 
     /// The net file-level change of a range of commits, `oldest` through
@@ -447,6 +475,26 @@ impl GitRepo {
     /// root commit) against `newest`, one entry per changed file. A file
     /// changed and changed back within the range doesn't appear.
     pub fn commit_range_diff(&self, oldest: &str, newest: &str) -> Result<Vec<DiffFileEntry>> {
+        let diff = self.range_diff(oldest, newest, &mut DiffOptions::new())?;
+        Self::diff_to_file_entries(&diff, MAX_PATCHES)
+    }
+
+    /// The patch of one file in [`commit_range_diff`](Self::commit_range_diff);
+    /// for a single commit, `oldest` and `newest` are the same.
+    pub fn commit_file_patch(&self, oldest: &str, newest: &str, file: &str) -> Result<String> {
+        let mut opts = DiffOptions::new();
+        // A name like `a[1].txt` is no pattern.
+        opts.disable_pathspec_match(true).pathspec(file);
+        let diff = self.range_diff(oldest, newest, &mut opts)?;
+        Self::diff_to_file_entries(&diff, usize::MAX)?
+            .into_iter()
+            // A folder may have become a file of the same name.
+            .find(|entry| entry.path == file)
+            .and_then(|entry| entry.patch)
+            .with_context(|| format!("{file} is not in the diff"))
+    }
+
+    fn range_diff(&self, oldest: &str, newest: &str, opts: &mut DiffOptions) -> Result<Diff<'_>> {
         let find = |id: &str| -> Result<git2::Commit<'_>> {
             let oid =
                 git2::Oid::from_str(id).with_context(|| format!("invalid commit id: {id}"))?;
@@ -457,12 +505,9 @@ impl GitRepo {
         let base_tree = oldest.parents().next().map(|p| p.tree()).transpose()?;
         let tree = newest.tree()?;
 
-        let mut opts = DiffOptions::new();
-        let diff = self
+        Ok(self
             .repo
-            .diff_tree_to_tree(base_tree.as_ref(), Some(&tree), Some(&mut opts))?;
-
-        Self::diff_to_file_entries(&diff)
+            .diff_tree_to_tree(base_tree.as_ref(), Some(&tree), Some(opts))?)
     }
 
     /// Unified-diff patch (git's standard format, including file and hunk
@@ -535,7 +580,12 @@ impl GitRepo {
         Ok(String::from_utf8_lossy(&patch.to_buf()?).into_owned())
     }
 
-    pub(crate) fn diff_to_file_entries(diff: &Diff) -> Result<Vec<DiffFileEntry>> {
+    /// The changed files; their patches together have up to `max_patches`
+    /// bytes, those of the files beyond that are left out.
+    pub(crate) fn diff_to_file_entries(
+        diff: &Diff,
+        max_patches: usize,
+    ) -> Result<Vec<DiffFileEntry>> {
         use std::cell::RefCell;
         use std::collections::HashMap;
 
@@ -543,9 +593,10 @@ impl GitRepo {
             status: FileStatus,
             additions: usize,
             deletions: usize,
-            patch: String,
+            patch: Option<String>,
         }
 
+        let mut patches_size = 0;
         let entries: RefCell<HashMap<String, Entry>> = RefCell::new(HashMap::new());
         let order: RefCell<Vec<String>> = RefCell::new(Vec::new());
 
@@ -573,7 +624,7 @@ impl GitRepo {
                         status,
                         additions: 0,
                         deletions: 0,
-                        patch: String::new(),
+                        patch: Some(String::new()),
                     },
                 );
                 true
@@ -602,10 +653,18 @@ impl GitRepo {
                         ' ' => " ",
                         _ => "",
                     };
-                    entry.patch.push_str(prefix);
-                    entry
-                        .patch
-                        .push_str(&String::from_utf8_lossy(line.content()));
+                    if let Some(patch) = &mut entry.patch {
+                        let text = String::from_utf8_lossy(line.content());
+                        let size = prefix.len() + text.len();
+                        if patches_size + size > max_patches {
+                            patches_size -= patch.len();
+                            entry.patch = None;
+                        } else {
+                            patches_size += size;
+                            patch.push_str(prefix);
+                            patch.push_str(&text);
+                        }
+                    }
                 }
                 true
             }),
@@ -1797,69 +1856,63 @@ impl GitRepo {
             }
 
             if seconds >= since && seconds <= until {
-                let offset = author.when().offset_minutes();
-                report
-                    .commits
-                    .push(self.commit_stat(&commit, name, email, time, offset)?);
+                report.commits.push(CommitStat {
+                    id: oid.to_string(),
+                    summary: commit.summary().unwrap_or("").to_string(),
+                    author: name,
+                    email,
+                    time,
+                    offset_minutes: author.when().offset_minutes(),
+                    is_merge: commit.parent_count() > 1,
+                    additions: 0,
+                    deletions: 0,
+                    files: Vec::new(),
+                });
             } else if seconds >= previous_since && seconds < since {
                 report.previous_count += 1;
             }
         }
 
+        self.count_lines(&mut report.commits)?;
         report.authors = authors.into_values().collect();
         report.authors.sort_by(|a, b| b.commits.cmp(&a.commits));
         Ok(report)
     }
 
-    fn commit_stat(
-        &self,
-        commit: &git2::Commit,
-        author: String,
-        email: String,
-        time: DateTime<Utc>,
-        offset_minutes: i32,
-    ) -> Result<CommitStat> {
-        let is_merge = commit.parent_count() > 1;
-        let mut files = Vec::new();
-        if !is_merge {
-            let tree = commit.tree()?;
-            let parent_tree = commit.parents().next().map(|p| p.tree()).transpose()?;
-            let diff = self
-                .repo
-                .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), None)?;
-            for (index, delta) in diff.deltas().enumerate() {
-                let path = delta
-                    .new_file()
-                    .path()
-                    .or_else(|| delta.old_file().path())
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                // Binary files have no patch, so no line counts.
-                let (additions, deletions) = match git2::Patch::from_diff(&diff, index)? {
-                    Some(patch) => {
-                        let (_, additions, deletions) = patch.line_stats()?;
-                        (additions, deletions)
-                    }
-                    None => (0, 0),
-                };
-                files.push(FileChangeStat {
-                    path,
-                    additions,
-                    deletions,
-                });
-            }
+    /// Fills in the line counts of `commits`, on all processor cores: a
+    /// report over a long period diffs thousands of commits.
+    fn count_lines(&self, commits: &mut [CommitStat]) -> Result<()> {
+        /// Not worth another thread, which opens the repository anew.
+        const MIN_PER_THREAD: usize = 25;
+
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let threads = cores.min(commits.len().div_ceil(MIN_PER_THREAD));
+        if threads <= 1 {
+            return commits
+                .iter_mut()
+                .try_for_each(|commit| count_commit_lines(&self.repo, commit));
         }
-        Ok(CommitStat {
-            id: commit.id().to_string(),
-            summary: commit.summary().unwrap_or("").to_string(),
-            author,
-            email,
-            time,
-            offset_minutes,
-            is_merge,
-            additions: files.iter().map(|f| f.additions).sum(),
-            deletions: files.iter().map(|f| f.deletions).sum(),
-            files,
+        // One at a time, as some commits take far longer than others.
+        let path = self.repo.path().to_path_buf();
+        let queue = Mutex::new(commits.iter_mut());
+        let next = || queue.lock().unwrap_or_else(|e| e.into_inner()).next();
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..threads)
+                .map(|_| {
+                    scope.spawn(|| -> Result<()> {
+                        let repo = Repository::open(&path)?;
+                        while let Some(commit) = next() {
+                            count_commit_lines(&repo, commit)?;
+                        }
+                        Ok(())
+                    })
+                })
+                .collect();
+            workers.into_iter().try_for_each(|worker| {
+                worker
+                    .join()
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("counting lines failed")))
+            })
         })
     }
 
@@ -2759,6 +2812,48 @@ mod tests {
         assert_eq!(diff[0].status, FileStatus::Modified);
         assert_eq!(diff[0].additions, 1);
         assert_eq!(diff[0].deletions, 0);
+    }
+
+    #[test]
+    fn large_diffs_leave_out_patches_until_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        let large = "a line of text\n".repeat(MAX_PATCHES / 15);
+        write_file(dir.path(), "a.txt", "one\n");
+        write_file(dir.path(), "b[1].txt", &large);
+        write_file(dir.path(), "c.txt", "two\n");
+        for file in ["a.txt", "b[1].txt", "c.txt"] {
+            repo.stage(file).unwrap();
+        }
+        let id = repo.commit("add", "A", "a@example.com").unwrap();
+
+        let files = repo.commit_diff(&id).unwrap();
+        let shown: Vec<_> = files.iter().map(|f| f.patch.as_deref()).collect();
+        assert_eq!(shown, [Some("+one\n"), None, Some("+two\n")]);
+        assert_eq!(files[1].additions, MAX_PATCHES / 15);
+
+        let patch = repo.commit_file_patch(&id, &id, "b[1].txt").unwrap();
+        assert_eq!(patch.lines().count(), MAX_PATCHES / 15);
+        assert!(patch.starts_with("+a line of text\n+a"));
+        assert!(repo.commit_file_patch(&id, &id, "missing.txt").is_err());
+    }
+
+    #[test]
+    fn commit_stats_count_the_same_on_several_threads() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        for i in 1..=120 {
+            write_file(dir.path(), "a.txt", &"x\n".repeat(i * i));
+            repo.stage("a.txt").unwrap();
+            repo.commit(&i.to_string(), "A", "a@example.com").unwrap();
+        }
+        let report = repo.commit_stats(0, i64::MAX, 0).unwrap();
+        assert_eq!(report.commits.len(), 120);
+        for commit in &report.commits {
+            let i: usize = commit.summary.parse().unwrap();
+            assert_eq!(commit.additions, i * i - (i - 1) * (i - 1));
+            assert_eq!(commit.files.len(), 1);
+        }
     }
 
     #[test]

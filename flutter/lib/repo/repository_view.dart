@@ -1467,6 +1467,12 @@ class RepositoryViewState extends State<RepositoryView> {
             filesAsTree: _filesAsTree,
             onSelectFile: (path) => setState(() => _selectedFilePath = path),
             onOpenFile: _openFileInEditor,
+            loadPatch: (file) => GitActions.filePatch(
+              widget.path,
+              file.path,
+              oldest: _selectedCommits.last.id,
+              newest: _selectedCommits.first.id,
+            ),
             loadImages: (file) => ImageDiff.commits(
               widget.path,
               file.path,

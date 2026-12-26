@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/app_locale.dart';
 import '../../theme/app_theme.dart';
+import 'code_width.dart';
 
 enum DiffLineKind { context, add, del }
 
@@ -32,9 +33,9 @@ class ParsedDiff {
   ParsedDiff._(this.hunks, this.additions, this.deletions, this.isBinary)
       : columns = hunks.fold(0, (widest, hunk) {
           for (final line in hunk.lines) {
-            widest = math.max(widest, _columnsOf(line.text));
+            widest = math.max(widest, codeColumns(line.text));
           }
-          return math.max(widest, _columnsOf(hunk.header));
+          return math.max(widest, codeColumns(hunk.header));
         });
 
   factory ParsedDiff.parse(String patch) {
@@ -90,16 +91,6 @@ class ParsedDiff {
 
   /// Room for the longest line, in characters of a monospaced font.
   final int columns;
-
-  /// Characters outside of ASCII may come from a wider font, so they count
-  /// twice.
-  static int _columnsOf(String text) {
-    var columns = text.length;
-    for (var i = 0; i < text.length; i++) {
-      if (text.codeUnitAt(i) > 0x7e) columns++;
-    }
-    return columns;
-  }
 }
 
 /// Renders a [ParsedDiff] as a stack of bordered, 8px-radius hunk boxes with
@@ -192,20 +183,10 @@ class _UnifiedDiffViewState extends State<UnifiedDiffView> {
     final style = b.mono(fontSize: _fontSize, height: 22 / _fontSize);
     final scaler = MediaQuery.textScalerOf(context);
     final lineHeight = (scaler.scale(_fontSize) * 22 / _fontSize).ceilToDouble();
-    final painter = TextPainter(
-      // As a Text would show it, with the theme's letter spacing.
-      text: TextSpan(
-        text: 'M',
-        style: DefaultTextStyle.of(context).style.merge(style),
-      ),
-      textDirection: TextDirection.ltr,
-      textScaler: scaler,
-    )..layout();
     final linesWidth = _gutterWidth +
         _signWidth +
-        diff.columns * painter.width +
+        diff.columns * codeCharWidth(context, style) +
         2 * _padding;
-    painter.dispose();
 
     double heightOf(int index) {
       final row = _rows[index];

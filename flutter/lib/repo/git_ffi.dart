@@ -581,6 +581,8 @@ class GitFfi {
             lib.lookupFunction<_Str2, _Str2>('branchi_file_history'),
         _fileCommitDiff =
             lib.lookupFunction<_Str4, _Str4>('branchi_file_commit_diff'),
+        _commitFilePatch =
+            lib.lookupFunction<_Str4, _Str4>('branchi_commit_file_patch'),
         _imageDiff = lib.lookupFunction<_Str2, _Str2>('branchi_image_diff'),
         _logPage = lib.lookupFunction<_Str2, _Str2>('branchi_log_page'),
         _lastCommit = lib.lookupFunction<_Str1, _Str1>('branchi_last_commit'),
@@ -722,6 +724,7 @@ class GitFfi {
   final _SetPruneOnFetchDart _setPruneOnFetch;
   final _Str2 _fileHistory;
   final _Str4 _fileCommitDiff;
+  final _Str4 _commitFilePatch;
   final _Str2 _imageDiff;
   final _Str2 _logPage;
   final _Str1 _lastCommit;
@@ -1367,6 +1370,19 @@ class GitFfi {
   Map<String, dynamic> fileHistory(String path, String options) => _withStrings(
         [path, options],
         (p) => _consumeJsonMap(_fileHistory(p[0], p[1])),
+      );
+
+  /// The patch of [file] in the diff of the commits [oldest] through
+  /// [newest], for one that [commitDiff] or [commitRangeDiff] left out.
+  String commitFilePatch(
+    String path,
+    String oldest,
+    String newest,
+    String file,
+  ) =>
+      _withStrings(
+        [path, oldest, newest, file],
+        (p) => _consumeJson(_commitFilePatch(p[0], p[1], p[2], p[3])) as String,
       );
 
   /// What [commitId] changed in [file], as raw decoded JSON list entries.

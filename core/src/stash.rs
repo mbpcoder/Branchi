@@ -109,7 +109,7 @@ impl GitRepo {
     pub fn stash_files(&self, id: &str) -> Result<Vec<DiffFileEntry>> {
         let mut files = Vec::new();
         for diff in self.stash_diffs(git2::Oid::from_str(id)?)? {
-            files.extend(Self::diff_to_file_entries(&diff)?);
+            files.extend(Self::diff_to_file_entries(&diff, usize::MAX)?);
         }
         Ok(files)
     }
