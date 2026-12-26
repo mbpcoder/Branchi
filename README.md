@@ -78,10 +78,12 @@ That is what Branchi is being built for.
   commit id, with file-by-file diffs
 - A commit graph that shows where branches split and merge
 - Amend, undo, revert or cherry-pick a commit
+- Check out any commit or tag, with a warning before commits on no branch
+  are lost
 - Tags: create, push and delete them
 - Branches grouped into folders (`feature/`, `hotfix/`, …) and a separate
   Remote section with each remote (`origin`, `upstream`, …) on its own
-- Merge, rebase, create and delete branches from a branch's right-click
+- Merge, rebase, create, rename and delete branches from a branch's right-click
   menu; deleting a branch with unmerged commits asks a second time
 - Stage or unstage files, hunks or single lines
 - Revert files and commit — or commit and push in one step
@@ -199,7 +201,10 @@ all of it by message, author or commit id, and open any commit to see its
 diff file by file. The graph beside the commits shows where branches split
 and merge. Right-click a commit to revert or tag it, or to amend or
 undo it if it's the last one. To cherry-pick, right-click a branch or tag,
-choose **Show history**, then right-click the commit there. The **Changes**
+choose **Show history**, then right-click the commit there. **Check out this
+commit…**, or **Check out tag…** on a tag, shows the files as they were then;
+you're on no branch until you create one there, and Branchi asks before
+leaving commits that no branch or tag has. The **Changes**
 view stages, unstages and reverts files and commits, or commits and pushes
 in one step. Right-click a file or folder to discard its changes, or use
 **Discard all** for everything unstaged. To stage part of a file, use
@@ -231,8 +236,10 @@ remote (`origin`, `upstream`, …) with its own branches, PhpStorm style. Each
 local branch shows how far it is ahead of or behind the base branch (`main`
 by default, or any branch you pick). Right-click a branch to check it out,
 update it, merge it into the current branch, rebase onto it, merge the base
-branch into it, start a new branch from it, push it or delete it. **Push to…**
-pushes it to another remote without changing the one it tracks. Deleting a
+branch into it, start a new branch from it, push it, rename it or delete it.
+**Push to…** pushes it to another remote without changing the one it tracks.
+Renaming a branch doesn't rename it on the server: the next push creates it
+there under its new name, after asking, and tracks that one. Deleting a
 remote branch deletes it on the server; deleting a local branch with commits
 that aren't in the base branch asks a second time and says how many commits
 would be lost.

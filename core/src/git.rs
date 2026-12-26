@@ -117,6 +117,9 @@ pub struct BranchInfo {
     /// For a local branch: whether it tracks a remote branch. Pushing one
     /// that doesn't publishes it.
     pub has_upstream: bool,
+    /// The name of that branch on its remote. Usually the same; pushing
+    /// goes to the branch's own name (see [`GitRepo::push`]).
+    pub upstream_branch: Option<String>,
     /// Commits on this local branch that its counterpart doesn't have (to
     /// push), and the reverse (to pull). 0 without a counterpart.
     pub ahead: usize,
@@ -690,6 +693,11 @@ impl GitRepo {
 
             result.push(BranchInfo {
                 has_upstream: !is_remote && branch.upstream().is_ok(),
+                upstream_branch: if is_remote {
+                    None
+                } else {
+                    self.upstream_branch(&name)
+                },
                 name,
                 is_head,
                 is_remote,
@@ -1258,8 +1266,13 @@ impl GitRepo {
     /// Pushes local branch `name` under its own name to `remote`, or to its
     /// upstream's remote when that is `None`. A branch without an upstream is
     /// published: it tracks the remote it's pushed to (by default
-    /// [`publish_remote`](Self::publish_remote)) from then on. An upstream it
-    /// already has is kept.
+    /// [`publish_remote`](Self::publish_remote)) from then on.
+    ///
+    /// An upstream of another name (after a rename, or for a branch started
+    /// from `origin/main`) is never pushed to. Without a `remote` the branch
+    /// then tracks what was pushed instead, or it would still count as ahead
+    /// of the old one; the UI says so first. With a `remote` the upstream is
+    /// kept.
     pub fn push(&self, name: &str, remote: Option<&str>) -> Result<()> {
         let branch = self
             .repo
@@ -1274,7 +1287,8 @@ impl GitRepo {
             Some(_) => Some(self.upstream_remote(name)?),
             None => None,
         };
-        let publish = upstream.is_none();
+        let publish = upstream.is_none()
+            || (remote.is_none() && self.upstream_branch(name).as_deref() != Some(name));
         let remote = match (remote, upstream) {
             (Some(remote), _) => remote.to_string(),
             (None, Some(remote)) => remote,
@@ -1303,6 +1317,16 @@ impl GitRepo {
         let branch = self.repo.find_branch(name, git2::BranchType::Local).ok()?;
         let upstream = branch.upstream().ok()?;
         upstream.name().ok().flatten().map(str::to_string)
+    }
+
+    /// The branch local branch `name` tracks, as its remote calls it
+    /// (`branch.<name>.merge`).
+    fn upstream_branch(&self, name: &str) -> Option<String> {
+        let merge = self
+            .repo
+            .branch_upstream_merge(&format!("refs/heads/{name}"))
+            .ok()?;
+        Some(merge.as_str()?.strip_prefix("refs/heads/")?.to_string())
     }
 
     /// The remote local branch `name` tracks a branch of

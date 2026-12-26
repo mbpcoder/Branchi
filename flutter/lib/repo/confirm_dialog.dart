@@ -9,6 +9,24 @@ Future<bool> confirmDanger(
   required String title,
   required String body,
   required String action,
+}) =>
+    _confirm(context, title: title, body: body, action: action, danger: true);
+
+/// Asks before something harmless that needs explaining first.
+Future<bool> confirmAction(
+  BuildContext context, {
+  required String title,
+  required String body,
+  required String action,
+}) =>
+    _confirm(context, title: title, body: body, action: action, danger: false);
+
+Future<bool> _confirm(
+  BuildContext context, {
+  required String title,
+  required String body,
+  required String action,
+  required bool danger,
 }) async {
   final confirmed = await showDialog<bool>(
     context: context,
@@ -25,10 +43,12 @@ Future<bool> confirmDanger(
           child: Text(translate('cancel')),
         ),
         FilledButton(
-          style: FilledButton.styleFrom(
-            backgroundColor: dialogContext.branchi.del,
-            foregroundColor: Colors.white,
-          ),
+          style: danger
+              ? FilledButton.styleFrom(
+                  backgroundColor: dialogContext.branchi.del,
+                  foregroundColor: Colors.white,
+                )
+              : null,
           onPressed: () => Navigator.pop(dialogContext, true),
           child: Text(action),
         ),
@@ -38,11 +58,14 @@ Future<bool> confirmDanger(
   return confirmed ?? false;
 }
 
-/// Asks for the name of a new branch; null when cancelled.
+/// Asks for the name of a new branch, or with another [action] a branch's
+/// new name; null when cancelled. [note] is shown below the field.
 Future<String?> askBranchName(
   BuildContext context, {
   required String title,
   String suggested = '',
+  String? note,
+  String? action,
 }) {
   final controller = TextEditingController(text: suggested);
   return showDialog<String>(
@@ -52,7 +75,11 @@ Future<String?> askBranchName(
       content: TextField(
         controller: controller,
         autofocus: true,
-        decoration: InputDecoration(labelText: translate('bs_new_branch_name')),
+        decoration: InputDecoration(
+          labelText: translate('bs_new_branch_name'),
+          helperText: note,
+          helperMaxLines: 4,
+        ),
       ),
       actions: [
         TextButton(
@@ -64,7 +91,7 @@ Future<String?> askBranchName(
             final name = controller.text.trim();
             if (name.isNotEmpty) Navigator.pop(dialogContext, name);
           },
-          child: Text(translate('bs_create')),
+          child: Text(action ?? translate('bs_create')),
         ),
       ],
     ),

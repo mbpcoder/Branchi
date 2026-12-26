@@ -571,6 +571,12 @@ class GitFfi {
         _revertCommit = lib.lookupFunction<_Str2, _Str2>('branchi_revert_commit'),
         _cherryPick = lib.lookupFunction<_Str2, _Str2>('branchi_cherry_pick'),
         _stageLines = lib.lookupFunction<_Str3, _Str3>('branchi_stage_lines'),
+        _renameBranch =
+            lib.lookupFunction<_Str3, _Str3>('branchi_rename_branch'),
+        _checkoutDetached =
+            lib.lookupFunction<_Str2, _Str2>('branchi_checkout_detached'),
+        _detachedHead =
+            lib.lookupFunction<_Str1, _Str1>('branchi_detached_head'),
         _tags = lib.lookupFunction<_Str1, _Str1>('branchi_tags'),
         _createTag = lib.lookupFunction<_Str4, _Str4>('branchi_create_tag'),
         _deleteTag = lib.lookupFunction<_Str3, _Str3>('branchi_delete_tag'),
@@ -703,6 +709,9 @@ class GitFfi {
   final _Str2 _revertCommit;
   final _Str2 _cherryPick;
   final _Str3 _stageLines;
+  final _Str3 _renameBranch;
+  final _Str2 _checkoutDetached;
+  final _Str1 _detachedHead;
   final _Str1 _tags;
   final _Str4 _createTag;
   final _Str3 _deleteTag;
@@ -1337,6 +1346,24 @@ class GitFfi {
   String? stageLines(String path, String file, String options) => _withStrings(
         [path, file, options],
         (p) => _consumeError(_stageLines(p[0], p[1], p[2])),
+      );
+
+  String? renameBranch(String path, String name, String newName) =>
+      _withStrings(
+        [path, name, newName],
+        (p) => _consumeError(_renameBranch(p[0], p[1], p[2])),
+      );
+
+  /// Checks out commit or tag ref [rev] without a branch.
+  String? checkoutDetached(String path, String rev) => _withStrings(
+        [path, rev],
+        (p) => _consumeError(_checkoutDetached(p[0], p[1])),
+      );
+
+  /// Where HEAD is when it's on no branch; null when it's on one.
+  Map<String, dynamic>? detachedHead(String path) => _withStrings(
+        [path],
+        (p) => _consumeJson(_detachedHead(p[0])) as Map<String, dynamic>?,
       );
 
   List<dynamic> tags(String path) =>

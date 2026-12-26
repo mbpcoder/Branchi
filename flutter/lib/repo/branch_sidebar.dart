@@ -5,9 +5,11 @@ import '../l10n/app_locale.dart';
 import '../theme/app_theme.dart';
 import '../widgets/context_menu.dart';
 import 'branch_base_prefs.dart';
+import 'branch_rename.dart';
 import 'choose_remote.dart';
 import 'file_explorer.dart';
 import 'confirm_dialog.dart';
+import 'detached_head.dart';
 import 'git_actions.dart';
 import 'hooks/hook_failure.dart';
 import 'merge.dart';
@@ -96,6 +98,7 @@ class BranchSidebar extends StatefulWidget {
     this.onMergeConflicts,
     this.tags = const [],
     this.onShowHistory,
+    this.onCheckoutTag,
     this.width = 220,
   });
 
@@ -107,6 +110,9 @@ class BranchSidebar extends StatefulWidget {
 
   /// Shows the history of [ref] (e.g. `refs/tags/v1`), called [label].
   final void Function(String ref, String label)? onShowHistory;
+
+  /// Checks out a tag, without a branch.
+  final ValueChanged<TagEntry>? onCheckoutTag;
 
   /// Opens a new built-in terminal tab in the repository folder. The menu
   /// item is hidden when this is null.
@@ -270,13 +276,7 @@ class _BranchSidebarState extends State<BranchSidebar> {
     if (branch.isHead) return;
 
     if (!branch.isRemote) {
-      final result = await GitActions.checkoutBranch(widget.repoPath, branch.name);
-      if (!mounted) return;
-      if (result.isSuccess) {
-        widget.onChanged();
-      } else {
-        _showError(result.error!);
-      }
+      await _switchTo(branch.name);
       return;
     }
 
@@ -285,13 +285,7 @@ class _BranchSidebarState extends State<BranchSidebar> {
         widget.branches.any((b) => !b.isRemote && b.name == shortName);
 
     if (hasLocalCounterpart) {
-      final result = await GitActions.checkoutBranch(widget.repoPath, shortName);
-      if (!mounted) return;
-      if (result.isSuccess) {
-        widget.onChanged();
-      } else {
-        _showError(result.error!);
-      }
+      await _switchTo(shortName);
       return;
     }
 
@@ -308,14 +302,23 @@ class _BranchSidebarState extends State<BranchSidebar> {
       _showError(createResult.error!);
       return;
     }
+    if (!await _switchTo(newName) && mounted) widget.onChanged();
+  }
 
-    final checkoutResult = await GitActions.checkoutBranch(widget.repoPath, newName);
-    if (!mounted) return;
-    if (checkoutResult.isSuccess) {
-      widget.onChanged();
-    } else {
-      _showError(checkoutResult.error!);
+  /// Checks out local branch [name], first asking about commits that would
+  /// be left on no branch.
+  Future<bool> _switchTo(String name) async {
+    if (!await leaveDetachedHead(context, widget.repoPath) || !mounted) {
+      return false;
     }
+    final result = await GitActions.checkoutBranch(widget.repoPath, name);
+    if (!mounted) return false;
+    // Also after a failure when detached: a branch may have been created.
+    if (result.isSuccess || !widget.branches.any((b) => b.isHead)) {
+      widget.onChanged();
+    }
+    if (!result.isSuccess) _showError(result.error!);
+    return result.isSuccess;
   }
 
   Future<String?> _promptCreateLocalBranch(
@@ -433,6 +436,11 @@ class _BranchSidebarState extends State<BranchSidebar> {
       position,
       items: [
         PopupMenuItem(value: 'history', child: Text(translate('history_show'))),
+        if (widget.onCheckoutTag != null)
+          PopupMenuItem(
+            value: 'checkout',
+            child: Text(translate('detached_checkout_tag')),
+          ),
         PopupMenuItem(value: 'push', child: Text(translate('tag_push'))),
         const PopupMenuDivider(),
         PopupMenuItem(value: 'delete', child: Text(translate('tag_delete'))),
@@ -446,6 +454,8 @@ class _BranchSidebarState extends State<BranchSidebar> {
     switch (action) {
       case 'history':
         _showTagHistory(tag);
+      case 'checkout':
+        widget.onCheckoutTag!(tag);
       case 'push':
         final remote = await chooseRemote(context, widget.repoPath);
         if (remote == null || !mounted) return;
@@ -512,23 +522,35 @@ class _BranchSidebarState extends State<BranchSidebar> {
       _showError(created.error!);
       return;
     }
-    final switched = await GitActions.checkoutBranch(widget.repoPath, name);
+    if (!await _switchTo(name) && mounted) widget.onChanged();
+  }
+
+  /// Renames [branch] here; the one it tracks keeps its name.
+  Future<void> _rename(BranchEntry branch) async {
+    final name = await askBranchName(
+      context,
+      title: translate('rename_branch_title')
+          .replaceAll('{branch}', branch.name),
+      suggested: branch.name,
+      note: branch.hasUpstream
+          ? translate('rename_branch_note')
+              .replaceAll('{remote}', branch.remoteCounterpart ?? '')
+          : null,
+      action: translate('rename_branch_action'),
+    );
+    if (name == null || name == branch.name || !mounted) return;
+    final result = await renameBranch(widget.repoPath, branch.name, name);
     if (!mounted) return;
-    widget.onChanged();
-    if (!switched.isSuccess) _showError(switched.error!);
+    if (result.isSuccess) {
+      widget.onChanged();
+    } else {
+      _showError(result.error!);
+    }
   }
 
   /// Switches to [branch], then merges [base] into it (after asking how).
   Future<void> _mergeBaseInto(BranchEntry branch, String base) async {
-    final switched =
-        await GitActions.checkoutBranch(widget.repoPath, branch.name);
-    if (!mounted) return;
-    widget.onChanged();
-    if (!switched.isSuccess) {
-      _showError(switched.error!);
-      return;
-    }
-    await _merge(base);
+    if (await _switchTo(branch.name) && mounted) await _merge(base);
   }
 
   /// Merges [source] into the current branch after asking how.
@@ -645,6 +667,11 @@ class _BranchSidebarState extends State<BranchSidebar> {
             value: 'push_to',
             child: Text(translate('bs_push_to')),
           ),
+        if (!branch.isRemote)
+          PopupMenuItem(
+            value: 'rename',
+            child: Text(translate('rename_branch')),
+          ),
         PopupMenuItem(value: 'delete', child: Text(translate('bs_delete'))),
       ],
     );
@@ -682,6 +709,9 @@ class _BranchSidebarState extends State<BranchSidebar> {
         break;
       case 'new_branch':
         await _newBranchFrom(branch);
+        break;
+      case 'rename':
+        await _rename(branch);
         break;
       case 'delete':
         await _delete(branch);

@@ -518,7 +518,9 @@ class _RemoteActions extends StatelessWidget {
         ),
         const SizedBox(width: 4),
         Tooltip(
-          message: translate('pull_tooltip'),
+          message: translate(
+            controller.detached == null ? 'pull_tooltip' : 'detached_no_branch',
+          ),
           child: TextButton(
             style: quiet,
             onPressed: controller.isPulling || !hasBranch
@@ -530,7 +532,13 @@ class _RemoteActions extends StatelessWidget {
         const SizedBox(width: 8),
         ],
         Tooltip(
-          message: translate(isNew ? 'publish_tooltip' : 'push_tooltip'),
+          message: translate(
+            controller.detached != null
+                ? 'detached_no_branch'
+                : isNew
+                    ? 'publish_tooltip'
+                    : 'push_tooltip',
+          ),
           child: FilledButton(
             onPressed: controller.isPushing || !hasBranch
                 ? null

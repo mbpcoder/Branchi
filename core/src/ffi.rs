@@ -1617,6 +1617,50 @@ pub unsafe extern "C" fn branchi_stage_lines(
     )
 }
 
+/// Renames local branch `name`, which keeps tracking the same branch.
+///
+/// # Safety
+/// Every pointer must be a valid, NUL-terminated UTF-8 C string that
+/// outlives the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_rename_branch(
+    path: *const c_char,
+    name: *const c_char,
+    new_name: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let name = c_str_to_string(name);
+    let new_name = c_str_to_string(new_name);
+    result_to_c_string(GitRepo::open(&path).and_then(|repo| repo.rename_branch(&name, &new_name)))
+}
+
+/// Checks out commit or tag `rev` without a branch, see
+/// [`GitRepo::checkout_detached`].
+///
+/// # Safety
+/// Every pointer must be a valid, NUL-terminated UTF-8 C string that
+/// outlives the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_checkout_detached(
+    path: *const c_char,
+    rev: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let rev = c_str_to_string(rev);
+    result_to_c_string(GitRepo::open(&path).and_then(|repo| repo.checkout_detached(&rev)))
+}
+
+/// Where HEAD is when it's on no branch, as `{"ok": DetachedHead | null}`.
+///
+/// # Safety
+/// `path` must be a valid, NUL-terminated UTF-8 C string that outlives the
+/// call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_detached_head(path: *const c_char) -> *mut c_char {
+    let path = c_str_to_string(path);
+    result_to_json_c_string(GitRepo::open(&path).and_then(|repo| repo.detached_head()))
+}
+
 /// Every tag, as `{"ok": [TagInfo, ...]}`.
 ///
 /// # Safety

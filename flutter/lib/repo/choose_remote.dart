@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/app_locale.dart';
+import 'confirm_dialog.dart';
 import 'git_actions.dart';
 import 'hooks/hook_failure.dart';
 import 'models.dart';
@@ -53,8 +54,10 @@ Future<String?> chooseRemote(
 }
 
 /// Pushes [branch] with [push], first asking for a remote when it's new
-/// and has to be published, or always with [chooseTarget]. Null when
-/// cancelled, or when a hook refused it.
+/// and has to be published, or always with [chooseTarget]. A branch is
+/// pushed under its own name, so when it tracks one of another name (it was
+/// renamed, or started from `origin/main`) that is explained first. Null
+/// when cancelled, or when a hook refused it.
 Future<GitActionResult?> pushBranch(
   BuildContext context,
   String repo,
@@ -66,6 +69,17 @@ Future<GitActionResult?> pushBranch(
   if (chooseTarget || (branch != null && !branch.hasUpstream)) {
     remote = await chooseRemote(context, repo, alwaysAsk: chooseTarget);
     if (remote == null || !context.mounted) return null;
+  } else if (branch case BranchEntry(:final name, :final upstreamBranch?)
+      when upstreamBranch != name) {
+    final confirmed = await confirmAction(
+      context,
+      title: translate('push_own_name_title').replaceAll('{branch}', name),
+      body: translate('push_own_name_body')
+          .replaceAll('{branch}', name)
+          .replaceAll('{upstream}', branch.remoteCounterpart ?? upstreamBranch),
+      action: translate('bs_push'),
+    );
+    if (!confirmed || !context.mounted) return null;
   }
   return runWithHooks(context, (skipHooks) => push(remote, skipHooks));
 }

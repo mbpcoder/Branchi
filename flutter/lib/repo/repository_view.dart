@@ -13,6 +13,7 @@ import 'column_resize_handle.dart';
 import 'commit_actions.dart';
 import 'commit_detail.dart';
 import 'commit_list.dart';
+import 'detached_head.dart';
 import 'file_history.dart';
 import 'git_actions.dart';
 import 'git_ffi.dart';
@@ -79,6 +80,9 @@ class RepositoryViewState extends State<RepositoryView> {
   List<CommitEntry> _commits = [];
   List<BranchEntry> _branches = [];
   List<TagEntry> _tags = const [];
+
+  /// The commit or tag checked out without a branch, if so.
+  DetachedHead? _detached;
 
   /// The branch or tag whose history is shown (a full ref name), and what
   /// it's called; null for the checked-out branch.
@@ -288,6 +292,7 @@ class RepositoryViewState extends State<RepositoryView> {
 
   /// Checks out [branchName] and reloads.
   Future<void> checkoutBranch(String branchName) async {
+    if (!await leaveDetachedHead(context, widget.path) || !mounted) return;
     final result = await GitActions.checkoutBranch(widget.path, branchName);
     if (!mounted) return;
     if (result.isSuccess) {
@@ -359,9 +364,10 @@ class RepositoryViewState extends State<RepositoryView> {
 
     final request = ++_logRequest;
     try {
-      final (branches, tags) = await (
+      final (branches, tags, detached) = await (
         GitActions.branches(widget.path),
         TagActions.list(widget.path),
+        HeadActions.detached(widget.path),
       ).wait;
       if (!mounted) return;
       final head =
@@ -375,6 +381,7 @@ class RepositoryViewState extends State<RepositoryView> {
         if (request == _logRequest) _setLog(page);
         _branches = branches;
         _tags = tags;
+        _detached = detached;
         _isLoading = false;
       });
       _notifyBranchInfo();
@@ -526,6 +533,11 @@ class RepositoryViewState extends State<RepositoryView> {
             child: Text(translate('commit_cherry_pick')
                 .replaceAll('{branch}', branch ?? 'HEAD')),
           ),
+        if (_detached?.commitId != commit.id)
+          PopupMenuItem(
+            value: 'checkout',
+            child: Text(translate('detached_checkout_commit')),
+          ),
         PopupMenuItem(value: 'tag', child: Text(translate('commit_new_tag'))),
         if (history != null)
           PopupMenuItem(
@@ -552,11 +564,28 @@ class RepositoryViewState extends State<RepositoryView> {
           done: translate('commit_cherry_picked')
               .replaceAll('{branch}', branch ?? 'HEAD'),
         );
+      case 'checkout':
+        await _checkoutDetached(commit.id, commit.shortId);
       case 'tag':
         await _createTag(commit);
       case 'whole':
         _closeFileHistory(select: commit);
     }
+  }
+
+  /// Checks out commit id or tag ref [rev], called [name], without a
+  /// branch, after explaining what that means.
+  Future<void> _checkoutDetached(String rev, String name) async {
+    if (!await confirmDetachedCheckout(context, name) || !mounted) return;
+    if (!await leaveDetachedHead(context, widget.path) || !mounted) return;
+    final result = await HeadActions.checkout(widget.path, rev, name);
+    if (!mounted) return;
+    if (result.isSuccess) {
+      _logOf = null;
+    } else {
+      _showError(result.error!);
+    }
+    await _loadRepository(showSpinner: false);
   }
 
   void _openChanges() {
@@ -681,7 +710,7 @@ class RepositoryViewState extends State<RepositoryView> {
         break;
       }
     }
-    _controller.updateBranchInfo(head, _branches);
+    _controller.updateBranchInfo(head, _branches, detached: _detached);
   }
 
   Future<void> _loadStatus() async {
@@ -879,6 +908,7 @@ class RepositoryViewState extends State<RepositoryView> {
       title: translate('stash_branch_title'),
     );
     if (name == null || !mounted) return;
+    if (!await leaveDetachedHead(context, widget.path) || !mounted) return;
     final ok = await _runStash(
       () => StashActions.branch(widget.path, stash, name),
     );
@@ -1261,6 +1291,9 @@ class RepositoryViewState extends State<RepositoryView> {
           tags: _tags,
           onShowHistory: (ref, label) =>
               unawaited(_showHistoryOf((ref: ref, label: label))),
+          onCheckoutTag: (tag) => unawaited(
+            _checkoutDetached('refs/tags/${tag.name}', tag.name),
+          ),
           width: columns.sidebar,
           onChanged: _loadRepository,
           watchIntervalMinutes: _controller.watcher.intervalMinutes,
@@ -1294,6 +1327,14 @@ class RepositoryViewState extends State<RepositoryView> {
                   onTap: _selectWorkingChanges,
                 ),
                 const Divider(height: 1),
+                if (_detached case final detached?)
+                  DetachedHeadBar(
+                    head: detached,
+                    onNewBranch: () async {
+                      await continueOnNewBranch(context, widget.path, detached);
+                      if (mounted) await _loadRepository(showSpinner: false);
+                    },
+                  ),
                 if (history != null)
                   _HistoryOfBar(
                     label: history.file,
