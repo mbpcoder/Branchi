@@ -63,6 +63,7 @@ class CommitActions {
     String message,
     CommitPaths paths, {
     bool skipHooks = false,
+    bool unsigned = false,
   }) {
     final options = jsonEncode({
       'commit_id': commit.id,
@@ -73,7 +74,7 @@ class CommitActions {
     return GitActions.run('amend commit', (ffi) {
       ffi.amend(repo, options);
       return null;
-    });
+    }, unsigned: unsigned);
   }
 
   /// Takes back the last commit [id], keeping its changes staged.
@@ -103,19 +104,29 @@ class CommitActions {
   }
 
   /// Throws a [GitFfiException] on failure, like [cherryPick].
-  static Future<MergeOutcome> revert(String repo, CommitEntry commit) {
+  static Future<MergeOutcome> revert(
+    String repo,
+    CommitEntry commit, {
+    bool unsigned = false,
+  }) {
     final id = commit.id;
     return MergeActions.outcome(
       'revert ${commit.shortId}',
       (ffi) => ffi.revertCommit(repo, id),
+      unsigned: unsigned,
     );
   }
 
-  static Future<MergeOutcome> cherryPick(String repo, CommitEntry commit) {
+  static Future<MergeOutcome> cherryPick(
+    String repo,
+    CommitEntry commit, {
+    bool unsigned = false,
+  }) {
     final id = commit.id;
     return MergeActions.outcome(
       'cherry-pick ${commit.shortId}',
       (ffi) => ffi.cherryPick(repo, id),
+      unsigned: unsigned,
     );
   }
 

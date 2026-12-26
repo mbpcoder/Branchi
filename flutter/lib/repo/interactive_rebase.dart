@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../l10n/app_locale.dart';
 import '../theme/app_theme.dart';
 import 'git_ffi.dart';
+import 'hooks/hook_failure.dart';
 import 'merge.dart';
 import 'models.dart';
 
@@ -163,11 +164,16 @@ class InteractiveRebaseActions {
   }
 
   /// Throws a [GitFfiException] with a readable message on failure.
-  static Future<MergeOutcome> start(String repo, RebasePlan plan) {
+  static Future<MergeOutcome> start(
+    String repo,
+    RebasePlan plan, {
+    bool unsigned = false,
+  }) {
     final json = plan.toJson();
     return MergeActions.outcome(
       'interactive rebase of ${plan.branch}',
       (ffi) => ffi.interactiveRebase(repo, json),
+      unsigned: unsigned,
     );
   }
 }
@@ -245,8 +251,20 @@ class _InteractiveRebaseDialogState extends State<_InteractiveRebaseDialog> {
       _error = null;
     });
     try {
-      final outcome = await InteractiveRebaseActions.start(widget.repo, plan);
-      if (mounted) Navigator.of(context).pop(outcome);
+      final outcome = await runSigned(
+        context,
+        (failed) => InteractiveRebaseActions.start(
+          widget.repo,
+          plan,
+          unsigned: failed != null,
+        ),
+      );
+      if (!mounted) return;
+      if (outcome == null) {
+        setState(() => _busy = false);
+      } else {
+        Navigator.of(context).pop(outcome);
+      }
     } on GitFfiException catch (e) {
       if (!mounted) return;
       setState(() {

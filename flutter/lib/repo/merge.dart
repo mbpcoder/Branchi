@@ -103,13 +103,17 @@ class MergeActions {
     String mode,
     String message, {
     bool skipHooks = false,
+    bool unsigned = false,
   }) async {
     final ffi = GitFfi.instanceOrNull;
     if (ffi == null) throw StateError(_missing());
     try {
       final json =
           await Isolate.run(
-        () => ffi.merge(repo, source, mode, message, skipHooks: skipHooks),
+        () => ffi.withoutSigning(
+          unsigned,
+          () => ffi.merge(repo, source, mode, message, skipHooks: skipHooks),
+        ),
       );
       final outcome = (
         result: json['result'] as String,
@@ -129,15 +133,19 @@ class MergeActions {
     }
   }
 
-  /// Runs a merge-like core call that returns an outcome, logging it.
+  /// Runs a merge-like core call that returns an outcome, logging it. With
+  /// [unsigned], its commits aren't signed.
   static Future<MergeOutcome> outcome(
     String label,
-    Map<String, dynamic> Function(GitFfi ffi) call,
-  ) async {
+    Map<String, dynamic> Function(GitFfi ffi) call, {
+    bool unsigned = false,
+  }) async {
     final ffi = GitFfi.instanceOrNull;
     if (ffi == null) throw StateError(_missing());
     try {
-      final json = await Isolate.run(() => call(ffi));
+      final json = await Isolate.run(
+        () => ffi.withoutSigning(unsigned, () => call(ffi)),
+      );
       final outcome = (
         result: json['result'] as String,
         conflicts: (json['conflicts'] as List).cast<String>(),
@@ -156,11 +164,27 @@ class MergeActions {
     }
   }
 
-  static Future<MergeOutcome> rebase(String repo, String onto) =>
-      outcome('rebase onto $onto', (ffi) => ffi.rebase(repo, onto));
+  static Future<MergeOutcome> rebase(
+    String repo,
+    String onto, {
+    bool unsigned = false,
+  }) =>
+      outcome(
+        'rebase onto $onto',
+        (ffi) => ffi.rebase(repo, onto),
+        unsigned: unsigned,
+      );
 
-  static Future<MergeOutcome> continueRebase(String repo, String? message) =>
-      outcome('continue rebase', (ffi) => ffi.continueRebase(repo, message));
+  static Future<MergeOutcome> continueRebase(
+    String repo,
+    String? message, {
+    bool unsigned = false,
+  }) =>
+      outcome(
+        'continue rebase',
+        (ffi) => ffi.continueRebase(repo, message),
+        unsigned: unsigned,
+      );
 
   static Future<MergeOutcome> skipRebaseCommit(String repo) =>
       outcome('skip rebase commit', (ffi) => ffi.skipRebaseCommit(repo));
@@ -269,7 +293,7 @@ class _MergeDialogState extends State<_MergeDialog> {
     }
   }
 
-  Future<void> _run({bool skipHooks = false}) async {
+  Future<void> _run({bool skipHooks = false, bool unsigned = false}) async {
     setState(() {
       _busy = true;
       _error = null;
@@ -279,24 +303,35 @@ class _MergeDialogState extends State<_MergeDialog> {
         : (_noFastForward ? 'no_ff' : 'merge');
     try {
       final outcome = _mode == MergeMode.rebase
-          ? await MergeActions.rebase(widget.repo, widget.source)
+          ? await MergeActions.rebase(
+              widget.repo,
+              widget.source,
+              unsigned: unsigned,
+            )
           : await MergeActions.merge(
               widget.repo,
               widget.source,
               mode,
               _message.text.trim(),
               skipHooks: skipHooks,
+              unsigned: unsigned,
             );
       if (mounted) Navigator.of(context).pop(outcome);
     } on GitFfiException catch (e) {
       if (!mounted) return;
       final hook = e.hook;
+      final signing = e.signing;
       setState(() {
         _busy = false;
-        if (hook == null) _error = e.message;
+        if (hook == null && signing == null) _error = e.message;
       });
       if (hook != null && await showHookFailure(context, hook) && mounted) {
-        await _run(skipHooks: true);
+        await _run(skipHooks: true, unsigned: unsigned);
+      } else if (signing != null &&
+          mounted &&
+          await showSigningFailure(context, signing) &&
+          mounted) {
+        await _run(skipHooks: skipHooks, unsigned: true);
       }
     }
   }
@@ -470,7 +505,7 @@ class _MergeDialogState extends State<_MergeDialog> {
         ),
         if (preview != null && !preview.upToDate)
           FilledButton(
-            onPressed: canRun ? _run : null,
+            onPressed: canRun ? () => _run() : null,
             child: Text(translate(switch (_mode) {
               MergeMode.merge => 'merge_mode_merge',
               MergeMode.squash => 'merge_mode_squash',

@@ -39,6 +39,7 @@ GitHub Desktop, GitKraken or TortoiseGit, give Branchi a try.
   - [Worktrees](#worktrees)
   - [Submodules](#submodules)
   - [Git hooks](#git-hooks)
+  - [Signed commits and tags](#signed-commits-and-tags)
   - [Pull, push and auto-pull](#pull-push-and-auto-pull)
   - [Tabs for many repositories](#tabs-for-many-repositories)
   - [Update all repositories in a folder](#update-all-repositories-in-a-folder)
@@ -107,6 +108,7 @@ That is what Branchi is being built for.
   each repository can use its own account
 - SSH through your own `ssh`, so `~/.ssh/config` and hardware keys work: create
   keys, choose one per host or repository, enter a passphrase once per session
+- Signed commits and tags, with GPG or SSH keys, using git's own settings
 - HTTP, HTTPS or SOCKS5 proxy (e.g. `ssh -D`) for git, for all repositories, one repository
   or a single remote
 - Auto-pull branch watcher that keeps the current branch up to date
@@ -288,6 +290,17 @@ and `pre-push` when you push a branch or tag. If a hook refuses, you see what
 it printed and can fix it or go on without hooks. Other hooks run only with
 `git` in a terminal. On Windows, running hooks needs
 [Git for Windows](https://gitforwindows.org).
+
+### Signed commits and tags
+Turn it on in **Settings → Git → Commit signing** and choose a GPG or an SSH
+key, or keep what `git` already uses: Branchi follows `commit.gpgsign`,
+`tag.gpgsign`, `gpg.format` and `user.signingkey`, also when a repository sets
+its own. Everything that makes a commit signs it: committing, amending, merging,
+reverting, cherry-picking and rebasing. Tags are signed if they have a message.
+
+If signing fails, nothing is committed; you see why, and can go on without a
+signature. This needs `gpg` or `ssh-keygen` on your computer, on Windows with
+[Git for Windows](https://gitforwindows.org). X.509 signatures aren't supported.
 
 ### Pull, push and auto-pull
 Fetch, pull and push from the top bar. Pushing a new branch publishes it: it

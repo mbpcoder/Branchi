@@ -570,12 +570,20 @@ class RepositoryViewState extends State<RepositoryView> {
         await _undoCommit(last!);
       case 'revert':
         await _applyCommit(
-          () => CommitActions.revert(widget.path, commit),
+          (failed) => CommitActions.revert(
+            widget.path,
+            commit,
+            unsigned: failed != null,
+          ),
           done: translate('commit_reverted'),
         );
       case 'cherry_pick':
         await _applyCommit(
-          () => CommitActions.cherryPick(widget.path, commit),
+          (failed) => CommitActions.cherryPick(
+            widget.path,
+            commit,
+            unsigned: failed != null,
+          ),
           done: translate('commit_cherry_picked')
               .replaceAll('{branch}', branch ?? 'HEAD'),
         );
@@ -665,12 +673,12 @@ class RepositoryViewState extends State<RepositoryView> {
 
   /// Runs a revert or cherry-pick; conflicts are resolved in Changes.
   Future<void> _applyCommit(
-    Future<MergeOutcome> Function() run, {
+    Future<MergeOutcome> Function(SigningFailure? failed) run, {
     required String done,
   }) async {
     try {
-      final outcome = await run();
-      if (!mounted) return;
+      final outcome = await runSigned(context, run);
+      if (!mounted || outcome == null) return;
       if (outcome.result == 'conflicts') {
         _openChanges();
       } else {
@@ -687,13 +695,17 @@ class RepositoryViewState extends State<RepositoryView> {
   Future<void> _createTag(CommitEntry commit) async {
     final tag = await showNewTagDialog(context, commit);
     if (tag == null || !mounted) return;
-    final result = await TagActions.create(
-      widget.path,
-      tag.name,
-      commit.id,
-      tag.message,
+    final result = await runCommit(
+      context,
+      (_, unsigned) => TagActions.create(
+        widget.path,
+        tag.name,
+        commit.id,
+        tag.message,
+        unsigned: unsigned,
+      ),
     );
-    if (!mounted) return;
+    if (!mounted || result == null) return;
     if (!result.isSuccess) _showError(result.error!);
     await _loadRepository(showSpinner: false);
   }
@@ -703,19 +715,20 @@ class RepositoryViewState extends State<RepositoryView> {
     String message,
     CommitPaths paths,
   ) async {
-    final result = await runWithHooks(
+    final result = await runCommit(
       context,
-      (skipHooks) => CommitActions.amend(
+      (skipHooks, unsigned) => CommitActions.amend(
         widget.path,
         commit,
         message,
         paths,
         skipHooks: skipHooks,
+        unsigned: unsigned,
       ),
     );
     if (!mounted) return false;
     if (result == null) {
-      // A hook refused it, but may have changed files.
+      // A hook may have changed files.
       await _loadStatus();
       return false;
     }
@@ -982,10 +995,22 @@ class RepositoryViewState extends State<RepositoryView> {
   /// Continues (or with [skip], skips a commit of) a stopped rebase.
   Future<bool> _continueRebase(String? message, {bool skip = false}) async {
     try {
-      final outcome = skip
-          ? await MergeActions.skipRebaseCommit(widget.path)
-          : await MergeActions.continueRebase(widget.path, message);
+      final outcome = await runSigned(context, (failed) {
+        if (skip && failed == null) {
+          return MergeActions.skipRebaseCommit(widget.path);
+        }
+        return MergeActions.continueRebase(
+          widget.path,
+          // It may be a later commit that is made now.
+          failed?.rebaseStopped ?? false ? null : message,
+          unsigned: failed != null,
+        );
+      });
       if (!mounted) return false;
+      if (outcome == null) {
+        await _loadStatus();
+        return false;
+      }
       await Future.wait([_loadStatus(), _loadRepository(showSpinner: false)]);
       return !_isStopped(outcome);
     } on GitFfiException catch (e) {
@@ -999,18 +1024,19 @@ class RepositoryViewState extends State<RepositoryView> {
 
   Future<bool> _commit(String message, CommitPaths? paths) async {
     if (_mergeState?.isRebase ?? false) return _continueRebase(message);
-    final result = await runWithHooks(
+    final result = await runCommit(
       context,
-      (skipHooks) => GitActions.commit(
+      (skipHooks, unsigned) => GitActions.commit(
         widget.path,
         message,
         paths: paths,
         skipHooks: skipHooks,
+        unsigned: unsigned,
       ),
     );
     if (!mounted) return false;
     if (result == null) {
-      // A hook refused it, but may have changed files.
+      // A hook may have changed files.
       await _loadStatus();
       return false;
     }

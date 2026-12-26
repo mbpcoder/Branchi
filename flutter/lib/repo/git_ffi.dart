@@ -8,7 +8,7 @@ import 'package:path/path.dart' as p;
 /// Thrown by [GitFfi]'s JSON-returning calls (log/branches/commitDiff) when
 /// the underlying git operation fails.
 class GitFfiException implements Exception {
-  GitFfiException(this.message, {this.hook, this.rejected});
+  GitFfiException(this.message, {this.hook, this.rejected, this.signing});
 
   final String message;
 
@@ -17,6 +17,9 @@ class GitFfiException implements Exception {
 
   /// Set for a push that the server's branch is in the way of.
   final PushRejected? rejected;
+
+  /// Set when a commit or tag couldn't be signed.
+  final SigningFailure? signing;
 
   @override
   String toString() => message;
@@ -36,6 +39,21 @@ class HookFailure {
 
   final String name;
   final String output;
+}
+
+/// Why a commit or tag couldn't be signed.
+class SigningFailure {
+  const SigningFailure({required this.output, this.rebaseStopped = false});
+
+  SigningFailure.fromJson(Map<String, dynamic> json)
+      : output = json['output'] as String,
+        rebaseStopped = json['rebase_stopped'] as bool;
+
+  final String output;
+
+  /// A rebase went on until there: it is to be continued, without a message,
+  /// instead of doing the same again.
+  final bool rebaseStopped;
 }
 
 typedef _InitLoggingNative = Void Function();
@@ -599,6 +617,14 @@ class GitFfi {
             lib.lookupFunction<_Str1, _Str1>('branchi_detached_head'),
         _tags = lib.lookupFunction<_Str1, _Str1>('branchi_tags'),
         _createTag = lib.lookupFunction<_Str4, _Str4>('branchi_create_tag'),
+        _skipSigning = lib.lookupFunction<Void Function(Bool), void Function(bool)>(
+            'branchi_skip_signing'),
+        _globalSigningGet = lib.lookupFunction<_GlobalConfigGetNative,
+            _GlobalConfigGetDart>('branchi_global_signing_get'),
+        _globalSigningSet =
+            lib.lookupFunction<_Str1, _Str1>('branchi_global_signing_set'),
+        _gpgKeys = lib.lookupFunction<_GlobalConfigGetNative,
+            _GlobalConfigGetDart>('branchi_gpg_keys'),
         _deleteTag = lib.lookupFunction<_Str3, _Str3>('branchi_delete_tag'),
         _pushTag = lib.lookupFunction<_Strings3FlagNative, _Strings3Flag>(
           'branchi_push_tag',
@@ -738,6 +764,10 @@ class GitFfi {
   final _Str1 _detachedHead;
   final _Str1 _tags;
   final _Str4 _createTag;
+  final void Function(bool) _skipSigning;
+  final _GlobalConfigGetDart _globalSigningGet;
+  final _Str1 _globalSigningSet;
+  final _GlobalConfigGetDart _gpgKeys;
   final _Str3 _deleteTag;
   final _Strings3Flag _pushTag;
   final _Str2 _mergePreview;
@@ -1450,10 +1480,10 @@ class GitFfi {
   List<dynamic> tags(String path) =>
       _withStrings([path], (p) => _consumeJsonList(_tags(p[0])));
 
-  String? createTag(String path, String name, String commitId, String message) =>
+  void createTag(String path, String name, String commitId, String message) =>
       _withStrings(
         [path, name, commitId, message],
-        (p) => _consumeError(_createTag(p[0], p[1], p[2], p[3])),
+        (p) => _consumeJson(_createTag(p[0], p[1], p[2], p[3])),
       );
 
   /// Deletes tag [name] here, or on [remote] when given.
@@ -1711,6 +1741,33 @@ class GitFfi {
         (p) => _consumeError(_repoSshKeySet(p[0], p[1])),
       );
 
+  /// Runs [call], which must not be async, leaving the commits and tags it
+  /// makes unsigned with [skip].
+  T withoutSigning<T>(bool skip, T Function() call) {
+    if (!skip) return call();
+    // Set for the thread, which stays the same until this returns.
+    _skipSigning(true);
+    try {
+      return call();
+    } finally {
+      _skipSigning(false);
+    }
+  }
+
+  /// Signing in git's global config, as a raw decoded JSON map. Throws a
+  /// [GitFfiException] on failure.
+  Map<String, dynamic> globalSigningGet() =>
+      _consumeJsonMap(_globalSigningGet());
+
+  /// Changes what [globalSigningGet] returns; [settings] is JSON of the same
+  /// shape. Returns null on success, or an error message on failure.
+  String? globalSigningSet(String settings) =>
+      _withStrings([settings], (p) => _consumeError(_globalSigningSet(p[0])));
+
+  /// The GPG keys to sign with, as raw decoded JSON. Throws a
+  /// [GitFfiException] on failure.
+  List<dynamic> gpgKeys() => _consumeJsonList(_gpgKeys());
+
   /// The proxy from git's global config, as a raw decoded JSON map (`url`
   /// is null when there is none). Throws a [GitFfiException] on failure.
   Map<String, dynamic> globalProxyGet() => _consumeJsonMap(_globalProxyGet());
@@ -1738,9 +1795,11 @@ class GitFfi {
   /// The exception for an `{"error": ..., "hook": ...}` response.
   static GitFfiException _exception(Map<String, dynamic> response) {
     final hook = response['hook'] as Map<String, dynamic>?;
+    final signing = response['signing'] as Map<String, dynamic>?;
     return GitFfiException(
       response['error'] as String,
       hook: hook == null ? null : HookFailure.fromJson(hook),
+      signing: signing == null ? null : SigningFailure.fromJson(signing),
       rejected: switch (response['rejected']) {
         'fetch_first' => PushRejected.fetchFirst,
         'diverged' => PushRejected.diverged,

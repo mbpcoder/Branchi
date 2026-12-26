@@ -15,6 +15,7 @@ import 'proxy_section.dart';
 import '../shortcuts/app_shortcuts.dart';
 import 'settings_route.dart';
 import 'settings_widgets.dart';
+import 'signing_section.dart';
 import 'ssh_section.dart';
 import 'shell_preferences.dart';
 import '../update/update_settings_section.dart';
@@ -50,7 +51,7 @@ enum SettingsSection {
 /// section's content (max 720px wide).
 ///
 /// Sections: appearance (theme, accent, zoom, language), git (global
-/// user.name/user.email, sign-in, proxy, and the branch watcher: auto-pull for the
+/// user.name/user.email, sign-in, signing, proxy, and the branch watcher: auto-pull for the
 /// open repository + watcher preferences), terminal (shells) and logs.
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, this.initialSection});
@@ -322,6 +323,8 @@ class _SettingsPageState extends State<SettingsPage> {
         const CredentialsSection(),
         divider,
         const SshSection(),
+        divider,
+        const SigningSection(),
         divider,
         const ProxySection(),
         divider,

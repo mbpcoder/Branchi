@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::git::{CommitInfo, GitRepo, StatusEntry};
 use crate::merge::{MergeKind, MergeOutcome, MergeResult, MergeState};
+use crate::signing::SigningFailed;
 
 const DIR: &str = "rebase-merge";
 /// In [`DIR`]; git removes it along with the rest.
@@ -365,14 +366,7 @@ impl GitRepo {
         let before = self.repo.find_commit(progress.head_of(*tip)?)?;
         let new_tree = self.repo.find_tree(tree)?;
         if progress.joins(progress.next) {
-            *tip = Some(before.amend(
-                None,
-                None,
-                Some(&committer),
-                None,
-                Some(message),
-                Some(&new_tree),
-            )?);
+            *tip = Some(self.new_amended_commit(&before, &committer, message, &new_tree)?);
             return Ok(());
         }
 
@@ -391,14 +385,7 @@ impl GitRepo {
             return Ok(());
         }
         let parents: Vec<_> = tip.iter().map(|_| &before).collect();
-        *tip = Some(self.repo.commit(
-            None,
-            &commit.author(),
-            &committer,
-            message,
-            &new_tree,
-            &parents,
-        )?);
+        *tip = Some(self.new_commit(&commit.author(), &committer, message, &new_tree, &parents)?);
         progress.open = true;
         Ok(())
     }
@@ -760,13 +747,11 @@ impl GitRepo {
                 let planned = message_of(&head);
                 let message = edited(planned.clone());
                 if staged || message != planned {
-                    tip = Some(head.amend(
-                        None,
-                        None,
-                        Some(&self.committer()?),
-                        None,
-                        Some(&message),
-                        Some(&self.repo.find_tree(tree)?),
+                    tip = Some(self.new_amended_commit(
+                        &head,
+                        &self.committer()?,
+                        &message,
+                        &self.repo.find_tree(tree)?,
                     )?);
                 }
             }
@@ -790,7 +775,11 @@ impl GitRepo {
     }
 
     fn resume(&self, mut progress: Progress, mut tip: Option<Oid>) -> Result<MergeOutcome> {
-        match self.replay(&mut progress, &mut tip)? {
+        // What was done before is saved already.
+        let stop = self
+            .replay(&mut progress, &mut tip)
+            .map_err(SigningFailed::in_rebase)?;
+        match stop {
             Some(stop) => self.stop_replay(&mut progress, tip, stop),
             None => self.finish_replay(&progress, tip),
         }

@@ -16,13 +16,22 @@ class GitActionResult {
   const GitActionResult.success()
       : error = null,
         hook = null,
+        signing = null,
         rejected = null;
-  const GitActionResult.failure(this.error, {this.hook, this.rejected});
+  const GitActionResult.failure(
+    this.error, {
+    this.hook,
+    this.signing,
+    this.rejected,
+  });
 
   final String? error;
 
   /// The git hook that stopped it, if one did.
   final HookFailure? hook;
+
+  /// Set when a commit or tag couldn't be signed.
+  final SigningFailure? signing;
 
   /// Set for a push that the server's branch is in the way of.
   final PushRejected? rejected;
@@ -546,31 +555,35 @@ class GitActions {
     String message, {
     CommitPaths? paths,
     bool skipHooks = false,
+    bool unsigned = false,
   }) async {
     final ffi = GitFfi.instanceOrNull;
     if (ffi == null) return const GitActionResult.failure(_missingLibraryError);
 
     String? error;
     HookFailure? hook;
+    SigningFailure? signing;
     ActionStats? stats;
     try {
       stats = await Isolate.run(() {
         final before = _tryResolve(ffi, path, 'HEAD');
-        if (paths == null) {
-          ffi.commit(path, message, skipHooks: skipHooks);
-        } else {
-          ffi.commitSelected(
-            path,
-            message,
-            jsonEncode(paths),
-            skipHooks: skipHooks,
-          );
-        }
+        ffi.withoutSigning(
+          unsigned,
+          () => paths == null
+              ? ffi.commit(path, message, skipHooks: skipHooks)
+              : ffi.commitSelected(
+                  path,
+                  message,
+                  jsonEncode(paths),
+                  skipHooks: skipHooks,
+                ),
+        );
         return _tryStats(ffi, path, before, 'HEAD', withCommits: false);
       });
     } on GitFfiException catch (e) {
       error = e.message;
       hook = e.hook;
+      signing = e.signing;
     } catch (e) {
       error = e.toString();
     }
@@ -582,30 +595,31 @@ class GitActions {
     );
     return error == null
         ? const GitActionResult.success()
-        : GitActionResult.failure(error, hook: hook);
+        : GitActionResult.failure(error, hook: hook, signing: signing);
   }
 
   /// Runs a core call that returns an error or null, or throws a
   /// [GitFfiException], off the UI thread, and logs it in Activity as
-  /// [label].
+  /// [label]. With [unsigned], what it commits or tags isn't signed.
   static Future<GitActionResult> run(
     String label,
-    String? Function(GitFfi ffi) call,
-  ) async {
+    String? Function(GitFfi ffi) call, {
+    bool unsigned = false,
+  }) async {
     final ffi = GitFfi.instanceOrNull;
     if (ffi == null) return const GitActionResult.failure(_missingLibraryError);
 
-    final (error, hook) = await Isolate.run(() {
+    final (error, hook, signing) = await Isolate.run(() {
       try {
-        return (call(ffi), null);
+        return (ffi.withoutSigning(unsigned, () => call(ffi)), null, null);
       } on GitFfiException catch (e) {
-        return (e.message, e.hook);
+        return (e.message, e.hook, e.signing);
       }
     });
     ActionLog.instance.record(label, success: error == null, detail: error);
     return error == null
         ? const GitActionResult.success()
-        : GitActionResult.failure(error, hook: hook);
+        : GitActionResult.failure(error, hook: hook, signing: signing);
   }
 
   /// Pushes local branch [name] to [remote], or to its upstream's remote
@@ -960,6 +974,30 @@ class GitActions {
     final raw = await Isolate.run(() => ffi.sshKeys());
     return [
       for (final key in raw) SshKey.fromJson(key as Map<String, dynamic>),
+    ];
+  }
+
+  /// Signing in git's global config.
+  static Future<SigningSettings> globalSigning() async {
+    final ffi = GitFfi.instanceOrNull;
+    if (ffi == null) throw StateError(_missingLibraryErrorWithPaths());
+    return SigningSettings.fromJson(
+      await Isolate.run(() => ffi.globalSigningGet()),
+    );
+  }
+
+  static Future<GitActionResult> setGlobalSigning(SigningSettings settings) {
+    final json = jsonEncode(settings);
+    return run('set commit signing', (ffi) => ffi.globalSigningSet(json));
+  }
+
+  /// The user's GPG keys that can sign.
+  static Future<List<GpgKey>> gpgKeys() async {
+    final ffi = GitFfi.instanceOrNull;
+    if (ffi == null) throw StateError(_missingLibraryErrorWithPaths());
+    final raw = await Isolate.run(() => ffi.gpgKeys());
+    return [
+      for (final key in raw) GpgKey.fromJson(key as Map<String, dynamic>),
     ];
   }
 

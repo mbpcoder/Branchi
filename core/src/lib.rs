@@ -23,6 +23,7 @@ pub mod line_stage;
 pub mod logging;
 pub mod merge;
 pub mod rewrite;
+pub mod signing;
 mod socks;
 pub mod ssh;
 pub mod stash;

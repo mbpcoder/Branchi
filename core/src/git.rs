@@ -1683,6 +1683,7 @@ impl GitRepo {
             anyhow::bail!("Resolve all conflicts before committing.");
         }
         let mut tree_id = index.write_tree()?;
+        let mut hooks_ran = false;
         let mut message = message.to_string();
         if let Some(first_hook) = first_hook {
             let source = match self.merge_state()?.map(|state| state.kind) {
@@ -1692,7 +1693,7 @@ impl GitRepo {
             };
             (tree_id, message) =
                 self.before_commit(first_hook, &[source], &mut index, tree_id, &message)?;
-            index.write()?;
+            hooks_ran = true;
         }
         let tree = self.repo.find_tree(tree_id)?;
         // Finishing a merge: the merged branch becomes the second parent.
@@ -1703,16 +1704,23 @@ impl GitRepo {
         let picked = self.cherry_pick_head()?;
         let author = picked.as_ref().map(|c| c.author());
 
-        let oid = self.repo.commit(
-            Some("HEAD"),
+        let oid = self.new_commit(
             author.as_ref().unwrap_or(&signature),
             &signature,
             &message,
             &tree,
             &parents,
         )?;
+        if hooks_ran {
+            index.write()?;
+        }
+        self.move_head(
+            parent.as_ref().map(|p| p.id()),
+            oid,
+            commit_action(parents.len()),
+        )?;
         self.clear_merge_state()?;
-        if first_hook.is_some() {
+        if hooks_ran {
             self.after_commit();
         }
 
@@ -1758,15 +1766,13 @@ impl GitRepo {
             anyhow::bail!("The commit hooks left nothing to commit.");
         }
 
-        index.write()?;
         let parents: Vec<&git2::Commit> = parent.iter().collect();
-        let oid = self.repo.commit(
-            Some("HEAD"),
-            &signature,
-            &signature,
-            &message,
-            &tree,
-            &parents,
+        let oid = self.new_commit(&signature, &signature, &message, &tree, &parents)?;
+        index.write()?;
+        self.move_head(
+            parent.as_ref().map(|p| p.id()),
+            oid,
+            commit_action(parents.len()),
         )?;
         self.after_commit();
         Ok(oid.to_string())
@@ -2300,6 +2306,15 @@ pub fn set_global_proxy(url: &str) -> Result<()> {
         write_proxy(&mut config, PROXY_KEY, Some(""))?;
     }
     Ok(())
+}
+
+/// How git calls a commit with that many parents in the reflog.
+fn commit_action(parents: usize) -> &'static str {
+    match parents {
+        0 => "commit (initial)",
+        1 => "commit",
+        _ => "commit (merge)",
+    }
 }
 
 /// Turns a missing config key into `None`.

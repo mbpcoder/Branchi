@@ -87,9 +87,10 @@ fn hide_logins(text: &str) -> String {
 
 /// Converts a `Result` into a JSON string of the shape
 /// `{"ok": <value>}` or `{"error": "<message>", "hook": HookFailed | null,
-/// "rejected": PushRejected | null}`, where `hook` is the git hook that
-/// stopped it, if one did, and `rejected` is set for a push that the
-/// server's branch is in the way of. Unlike [`result_to_c_string`] this always returns a non-null pointer, which
+/// "rejected": PushRejected | null, "signing": SigningFailed | null}`, where
+/// `hook` is the git hook that stopped it, if one did, `rejected` is set for
+/// a push that the server's branch is in the way of, and `signing` when a
+/// commit or tag couldn't be signed. Unlike [`result_to_c_string`] this always returns a non-null pointer, which
 /// callers must still free with [`branchi_free_string`].
 fn result_to_json_c_string<T: Serialize>(result: anyhow::Result<T>) -> *mut c_char {
     let payload = match result {
@@ -98,7 +99,13 @@ fn result_to_json_c_string<T: Serialize>(result: anyhow::Result<T>) -> *mut c_ch
             log::error!("{}", hide_logins(&format!("{err:?}")));
             let hook = err.downcast_ref::<crate::hooks::HookFailed>();
             let rejected = err.downcast_ref::<crate::force_push::PushRejected>();
-            serde_json::json!({ "error": error_text(&err), "hook": hook, "rejected": rejected })
+            let signing = err.downcast_ref::<crate::signing::SigningFailed>();
+            serde_json::json!({
+                "error": error_text(&err),
+                "hook": hook,
+                "rejected": rejected,
+                "signing": signing,
+            })
         }
     };
     let text = serde_json::to_string(&payload)
@@ -785,6 +792,38 @@ pub unsafe extern "C" fn branchi_global_config_set(
     let name = c_str_to_string(name);
     let email = c_str_to_string(email);
     result_to_c_string(git::set_global_identity(&name, &email))
+}
+
+/// Leaves the commits and tags that this thread makes unsigned, or not.
+#[no_mangle]
+pub extern "C" fn branchi_skip_signing(skip: bool) {
+    crate::signing::skip_signing(skip);
+}
+
+/// Signing in git's global config, as `{"ok": SigningSettings}`.
+#[no_mangle]
+pub extern "C" fn branchi_global_signing_get() -> *mut c_char {
+    result_to_json_c_string(crate::signing::global_signing())
+}
+
+/// Changes signing in git's global config; `settings` is JSON
+/// `SigningSettings`.
+///
+/// # Safety
+/// `settings` must be a valid, NUL-terminated UTF-8 C string that outlives
+/// the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_global_signing_set(settings: *const c_char) -> *mut c_char {
+    let settings = c_str_to_string(settings);
+    result_to_c_string(
+        parse_json(&settings).and_then(|settings| crate::signing::set_global_signing(&settings)),
+    )
+}
+
+/// The user's GPG keys that can sign, as `{"ok": [GpgKey]}`.
+#[no_mangle]
+pub extern "C" fn branchi_gpg_keys() -> *mut c_char {
+    result_to_json_c_string(crate::signing::gpg_keys())
 }
 
 /// Returns the `http.proxy` from git's global config:
@@ -1797,7 +1836,7 @@ pub unsafe extern "C" fn branchi_create_tag(
     let name = c_str_to_string(name);
     let commit_id = c_str_to_string(commit_id);
     let message = c_str_to_string(message);
-    result_to_c_string(
+    result_to_json_c_string(
         GitRepo::open(&path).and_then(|repo| repo.create_tag(&name, &commit_id, &message)),
     )
 }
