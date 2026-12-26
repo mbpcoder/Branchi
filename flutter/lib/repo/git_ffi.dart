@@ -8,16 +8,23 @@ import 'package:path/path.dart' as p;
 /// Thrown by [GitFfi]'s JSON-returning calls (log/branches/commitDiff) when
 /// the underlying git operation fails.
 class GitFfiException implements Exception {
-  GitFfiException(this.message, {this.hook});
+  GitFfiException(this.message, {this.hook, this.rejected});
 
   final String message;
 
   /// The git hook that stopped it, if one did.
   final HookFailure? hook;
 
+  /// Set for a push that the server's branch is in the way of.
+  final PushRejected? rejected;
+
   @override
   String toString() => message;
 }
+
+/// Why an ordinary push was refused: the server's branch has commits that
+/// aren't known here yet, or that are but aren't in the local branch.
+enum PushRejected { fetchFirst, diverged }
 
 /// A git hook that refused an action, and what it printed.
 class HookFailure {
@@ -432,6 +439,12 @@ class GitFfi {
         _push = lib.lookupFunction<_Strings3FlagNative, _Strings3Flag>(
           'branchi_push',
         ),
+        _forcePushPreview = lib.lookupFunction<_Strings2, _Strings2>(
+          'branchi_force_push_preview',
+        ),
+        _forcePush = lib.lookupFunction<_Strings3FlagNative, _Strings3Flag>(
+          'branchi_force_push',
+        ),
         _hooks = lib.lookupFunction<_Strings1, _Strings1>('branchi_hooks'),
         _readHook = lib.lookupFunction<_Strings2, _Strings2>(
           'branchi_read_hook',
@@ -560,10 +573,15 @@ class GitFfi {
         _skipRebase = lib.lookupFunction<_Str1, _Str1>(
           'branchi_skip_rebase_commit',
         ),
+        _rebaseRange =
+            lib.lookupFunction<_Str2, _Str2>('branchi_rebase_range'),
+        _interactiveRebase =
+            lib.lookupFunction<_Str2, _Str2>('branchi_interactive_rebase'),
         _fileHistory =
             lib.lookupFunction<_Str2, _Str2>('branchi_file_history'),
         _fileCommitDiff =
             lib.lookupFunction<_Str4, _Str4>('branchi_file_commit_diff'),
+        _imageDiff = lib.lookupFunction<_Str2, _Str2>('branchi_image_diff'),
         _logPage = lib.lookupFunction<_Str2, _Str2>('branchi_log_page'),
         _lastCommit = lib.lookupFunction<_Str1, _Str1>('branchi_last_commit'),
         _amend = lib.lookupFunction<_Str2, _Str2>('branchi_amend'),
@@ -571,6 +589,12 @@ class GitFfi {
         _revertCommit = lib.lookupFunction<_Str2, _Str2>('branchi_revert_commit'),
         _cherryPick = lib.lookupFunction<_Str2, _Str2>('branchi_cherry_pick'),
         _stageLines = lib.lookupFunction<_Str3, _Str3>('branchi_stage_lines'),
+        _renameBranch =
+            lib.lookupFunction<_Str3, _Str3>('branchi_rename_branch'),
+        _checkoutDetached =
+            lib.lookupFunction<_Str2, _Str2>('branchi_checkout_detached'),
+        _detachedHead =
+            lib.lookupFunction<_Str1, _Str1>('branchi_detached_head'),
         _tags = lib.lookupFunction<_Str1, _Str1>('branchi_tags'),
         _createTag = lib.lookupFunction<_Str4, _Str4>('branchi_create_tag'),
         _deleteTag = lib.lookupFunction<_Str3, _Str3>('branchi_delete_tag'),
@@ -646,6 +670,8 @@ class GitFfi {
   final _WorkingDiffDart _workingDiff;
   final _Strings2Flag _commit;
   final _Strings3Flag _push;
+  final _Strings2 _forcePushPreview;
+  final _Strings3Flag _forcePush;
   final _Strings1 _hooks;
   final _Strings2 _readHook;
   final _Strings3 _saveHook;
@@ -696,6 +722,7 @@ class GitFfi {
   final _SetPruneOnFetchDart _setPruneOnFetch;
   final _Str2 _fileHistory;
   final _Str4 _fileCommitDiff;
+  final _Str2 _imageDiff;
   final _Str2 _logPage;
   final _Str1 _lastCommit;
   final _Str2 _amend;
@@ -703,6 +730,9 @@ class GitFfi {
   final _Str2 _revertCommit;
   final _Str2 _cherryPick;
   final _Str3 _stageLines;
+  final _Str3 _renameBranch;
+  final _Str2 _checkoutDetached;
+  final _Str1 _detachedHead;
   final _Str1 _tags;
   final _Str4 _createTag;
   final _Str3 _deleteTag;
@@ -716,6 +746,8 @@ class GitFfi {
   final _Str2 _rebase;
   final _Str2 _continueRebase;
   final _Str1 _skipRebase;
+  final _Str2 _rebaseRange;
+  final _Str2 _interactiveRebase;
 
   /// Rebases the current branch onto [onto]; returns the decoded outcome.
   Map<String, dynamic> rebase(String path, String onto) =>
@@ -742,6 +774,20 @@ class GitFfi {
   /// Skips the commit the rebase stopped on.
   Map<String, dynamic> skipRebaseCommit(String path) =>
       _withStrings([path], (p) => _consumeJsonMap(_skipRebase(p[0])));
+
+  /// The commits from [oldest] to the end of the current branch.
+  Map<String, dynamic> rebaseRange(String path, String oldest) => _withStrings(
+        [path, oldest],
+        (p) => _consumeJsonMap(_rebaseRange(p[0], p[1])),
+      );
+
+  /// Starts an interactive rebase with [plan], in JSON; returns the decoded
+  /// outcome.
+  Map<String, dynamic> interactiveRebase(String path, String plan) =>
+      _withStrings(
+        [path, plan],
+        (p) => _consumeJsonMap(_interactiveRebase(p[0], p[1])),
+      );
 
   /// Runs [call] with [args] as native strings, freeing them afterwards.
   T _withStrings<T>(List<String> args, T Function(List<Pointer<Utf8>>) call) {
@@ -1235,6 +1281,27 @@ class GitFfi {
         (p, remote) => _consumeJson(_push(p[0], p[1], remote, skipHooks)),
       );
 
+  /// What force pushing local branch [name] would do, as raw decoded JSON.
+  /// Throws a [GitFfiException] on failure.
+  Map<String, dynamic> forcePushPreview(String path, String name) =>
+      _withStrings(
+        [path, name],
+        (p) => _consumeJsonMap(_forcePushPreview(p[0], p[1])),
+      );
+
+  /// Force pushes local branch [name] if the server's is still on commit
+  /// [lease]. Throws a [GitFfiException] on failure.
+  void forcePush(
+    String path,
+    String name,
+    String lease, {
+    bool skipHooks = false,
+  }) =>
+      _withStrings(
+        [path, name, lease],
+        (p) => _consumeJson(_forcePush(p[0], p[1], p[2], skipHooks)),
+      );
+
   /// The hooks folder and its hooks, as raw decoded JSON. Throws a
   /// [GitFfiException] on failure.
   Map<String, dynamic> hooks(String path) =>
@@ -1315,6 +1382,13 @@ class GitFfi {
         (p) => _consumeJsonList(_fileCommitDiff(p[0], p[1], p[2], p[3])),
       );
 
+  /// Both sides of a changed image, as raw decoded JSON (`old`, `new`).
+  /// [options] is a JSON `ImageDiffQuery`.
+  Map<String, dynamic> imageDiff(String path, String options) => _withStrings(
+        [path, options],
+        (p) => _consumeJsonMap(_imageDiff(p[0], p[1])),
+      );
+
   /// The checked-out commit; null before the first one.
   Map<String, dynamic>? lastCommit(String path) => _withStrings(
         [path],
@@ -1337,6 +1411,24 @@ class GitFfi {
   String? stageLines(String path, String file, String options) => _withStrings(
         [path, file, options],
         (p) => _consumeError(_stageLines(p[0], p[1], p[2])),
+      );
+
+  String? renameBranch(String path, String name, String newName) =>
+      _withStrings(
+        [path, name, newName],
+        (p) => _consumeError(_renameBranch(p[0], p[1], p[2])),
+      );
+
+  /// Checks out commit or tag ref [rev] without a branch.
+  String? checkoutDetached(String path, String rev) => _withStrings(
+        [path, rev],
+        (p) => _consumeError(_checkoutDetached(p[0], p[1])),
+      );
+
+  /// Where HEAD is when it's on no branch; null when it's on one.
+  Map<String, dynamic>? detachedHead(String path) => _withStrings(
+        [path],
+        (p) => _consumeJson(_detachedHead(p[0])) as Map<String, dynamic>?,
       );
 
   List<dynamic> tags(String path) =>
@@ -1633,6 +1725,11 @@ class GitFfi {
     return GitFfiException(
       response['error'] as String,
       hook: hook == null ? null : HookFailure.fromJson(hook),
+      rejected: switch (response['rejected']) {
+        'fetch_first' => PushRejected.fetchFirst,
+        'diverged' => PushRejected.diverged,
+        _ => null,
+      },
     );
   }
 

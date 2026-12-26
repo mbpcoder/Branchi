@@ -1,31 +1,58 @@
 {
-  "name": "Español", "dir": "ltr",
-  "title": "Branchi: cliente Git gratuito y de código abierto para Windows, macOS y Linux",
-  "description": "Cliente Git de escritorio, gratuito y de código abierto. Actualiza todos los repositorios de una carpeta a la vez y consulta informes de actividad por repositorio y autor.",
+  "name": "Español", "dir": "ltr", "locale": "es_ES",
+  "title": "Cliente Git gratis para Windows, macOS y Linux | Branchi",
+  "description": "Cliente Git de escritorio, gratuito y de código abierto. Actualiza todos los repositorios de una carpeta a la vez y ve informes por repositorio y autor.",
   "headline": "Un cliente Git para quien tiene muchos repositorios",
   "lead": "Branchi es gratuito y de código abierto. Cubre el trabajo diario con Git, actualiza una carpeta entera de repositorios con un clic y muestra quién cambió qué.",
-  "features": "Funciones", "install": "Instalación", "language": "Idioma",
+  "features": "Funciones", "install": "Instalación", "faq": "Preguntas", "language": "Idioma",
   "download": "Descargar para Windows", "others": "macOS y Linux",
   "hero_alt": "Historial de commits en Branchi, con las ramas y las diferencias",
   "rows": [
-    {"img": "folder-update", "title": "Actualiza una carpeta entera", "text": "Elige una carpeta y Branchi muestra todos los repositorios Git que contiene. Un clic los actualiza todos con fast-forward. Los que tienen cambios sin confirmar o una rama divergente se omiten, y cada fila indica el motivo."},
-    {"img": "report-light", "title": "Mira cómo avanza el trabajo", "text": "Los informes muestran commits, colaboradores, líneas cambiadas y los archivos con más cambios en cualquier periodo. Haz clic en un colaborador para ver su propio informe."},
-    {"img": "changes-light", "title": "Confirma justo lo que quieres", "text": "Marca los archivos del commit o prepara un solo fragmento o una línea. Después haz commit, o commit y push en un solo paso."},
-    {"img": "worktrees", "title": "Trabaja en varias ramas", "text": "Con los worktrees, cada rama tiene su propia carpeta y pestaña. Las ramas se agrupan en carpetas como `feature/` y `hotfix/`, e indican cuánto van por delante o por detrás."}
+    {"img": "folder-update", "title": "Actualiza una carpeta entera", "alt": "Todos los repositorios Git de una carpeta en Branchi, con el resultado de actualizar cada uno", "text": "Elige una carpeta y Branchi muestra todos los repositorios Git que contiene. Un clic los actualiza todos con fast-forward. Los que tienen cambios sin confirmar o una rama divergente se omiten, y cada fila indica el motivo."},
+    {"img": "report-light", "title": "Mira cómo avanza el trabajo", "alt": "Informe de actividad de Git en Branchi con commits, colaboradores y líneas cambiadas", "text": "Los informes muestran commits, colaboradores, líneas cambiadas y los archivos con más cambios en cualquier periodo. Haz clic en un colaborador para ver su propio informe."},
+    {"img": "changes-light", "title": "Confirma justo lo que quieres", "alt": "Cliente Git Branchi con archivos marcados para el commit y sus diferencias al lado", "text": "Marca los archivos del commit o prepara un solo fragmento o una línea. Después haz commit, o commit y push en un solo paso."},
+    {"img": "worktrees", "title": "Trabaja en varias ramas", "alt": "Worktrees de un repositorio Git en el menú de ramas de Branchi", "text": "Con los worktrees, cada rama tiene su propia carpeta y pestaña. Las ramas se agrupan en carpetas como `feature/` y `hotfix/`, e indican cuánto van por delante o por detrás."}
   ],
-  "more": "También incluye",
-  "list": [
-    "Historial con búsqueda y gráfico de commits",
-    "Merge, rebase, cherry-pick, amend y revert",
-    "Stashes, etiquetas, submódulos y hooks de Git",
-    "Pull solo fast-forward, que nunca sobrescribe cambios sin confirmar",
-    "Pull automático y programado de la rama actual",
-    "Pestañas para varios repositorios",
-    "Editor de código y terminal integrados",
-    "Proxy HTTP, HTTPS y SOCKS5",
-    "Temas claro y oscuro",
-    "Diseño de derecha a izquierda y calendario Jalali",
-    "Uso diario sin instalar Git por separado"
+  "more": "Todas las funciones",
+  "groups": [
+    {"title": "Historial y commits", "list": [
+      "Historial con búsqueda y gráfico de commits",
+      "Historial de un solo archivo, también de antes de renombrarlo",
+      "Corregir, deshacer, revertir o hacer cherry-pick de un commit",
+      "Rebase interactivo: combina, reordena, edita o elimina commits"
+    ]},
+    {"title": "Cambios y stashes", "list": [
+      "Prepara archivos, fragmentos o líneas sueltas",
+      "Comparación de imágenes: lado a lado, deslizando o superpuestas",
+      "Guarda en un stash todo o solo los archivos marcados",
+      "Descarta los cambios de un archivo, una carpeta o todos"
+    ]},
+    {"title": "Ramas y worktrees", "list": [
+      "Ramas en carpetas, con cuánto van por delante o por detrás",
+      "Merge y rebase desde el menú contextual",
+      "Renombrar ramas y hacer checkout de cualquier commit o etiqueta",
+      "Worktrees, etiquetas, submódulos y hooks de Git"
+    ]},
+    {"title": "Pull, push e inicio de sesión", "list": [
+      "Pull solo fast-forward, que nunca sobrescribe cambios sin confirmar",
+      "Pull automático y programado de la rama actual",
+      "Push forzado con lease, que nunca sobrescribe commits que no has descargado",
+      "Inicio de sesión en GitHub y GitLab con el navegador, y claves SSH",
+      "Proxy HTTP, HTTPS y SOCKS5"
+    ]},
+    {"title": "Muchos repositorios", "list": [
+      "Actualiza a la vez todos los repositorios Git de una carpeta",
+      "Pestañas para varios repositorios",
+      "Informes de actividad por repositorio y por autor",
+      "Informes de cualquier periodo"
+    ]},
+    {"title": "Editor, terminal e interfaz", "list": [
+      "Editor de código y terminal integrados",
+      "Lista de los comentarios `TODO` y `FIXME` de tu código",
+      "Temas claro y oscuro, y zoom del 75 % al 200 %",
+      "Ocho idiomas, con diseño de derecha a izquierda y calendario Jalali",
+      "Uso diario sin instalar Git por separado"
+    ]}
   ],
   "install_title": "Instala Branchi",
   "or_download": "O descarga {file} desde la {link}.",
@@ -33,5 +60,13 @@
   "mac_note": "Branchi aún no está firmado con un Apple Developer ID. Para permitir el primer inicio, ejecuta:",
   "linux_note": "Descarga el archivo {file} desde la {link} y ejecuta esto en la misma carpeta:",
   "copy": "Copiar", "copied": "Copiado",
+  "faq_title": "Preguntas sobre Branchi",
+  "questions": [
+    {"q": "¿Branchi es gratis?", "a": "Sí. Branchi es gratuito y de código abierto, con licencia MIT."},
+    {"q": "¿En qué sistemas funciona?", "a": "En Windows, macOS y Linux."},
+    {"q": "¿Funciona con GitHub, GitLab y Bitbucket?", "a": "Sí, con cualquier servidor Git, incluidos Gitea y el tuyo propio. En GitHub y GitLab también puedes iniciar sesión con el navegador."},
+    {"q": "¿Tengo que instalar Git antes?", "a": "No para el uso diario, porque el motor de Git está integrado. Los remotos SSH usan el `ssh` de tu equipo, y los hooks de Git en Windows necesitan Git for Windows."},
+    {"q": "¿En qué se diferencia de Fork, Sourcetree, GitHub Desktop, GitKraken y TortoiseGit?", "a": "Todos son clientes Git de escritorio. Branchi se centra en trabajar con muchos repositorios: actualiza una carpeta entera con un clic y ofrece informes de actividad por repositorio y autor."}
+  ],
   "guide": "Guía completa (en inglés)", "license": "Licencia MIT"
 }

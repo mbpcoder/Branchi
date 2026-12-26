@@ -28,6 +28,12 @@ function rich(string $text): string
     return preg_replace('/`([^`]+)`/', '<code dir="ltr">$1</code>', e($text));
 }
 
+/** The text without the marks that rich() uses. */
+function plain(string $text): string
+{
+    return str_replace('`', '', $text);
+}
+
 function path_of(string $code): string
 {
     return $code === LANGUAGES[0] ? '' : "$code/";
@@ -52,9 +58,14 @@ foreach (LANGUAGES as $code) {
 
     // A text missing from one language should fail the build, not the page.
     $missing = array_diff_key($texts[LANGUAGES[0]], $texts[$code]);
-    foreach (['rows', 'list'] as $key) {
+    foreach (['rows', 'groups', 'questions'] as $key) {
         if (count($texts[$code][$key] ?? []) !== count($texts[LANGUAGES[0]][$key])) {
             $missing[$key] = true;
+        }
+    }
+    foreach ($texts[LANGUAGES[0]]['groups'] as $i => $group) {
+        if (count($texts[$code]['groups'][$i]['list'] ?? []) !== count($group['list'])) {
+            $missing["groups[$i]"] = true;
         }
     }
     if ($missing) {
@@ -85,12 +96,17 @@ foreach ($assets as $file) {
 }
 
 $urls = '';
+$alternates = '';
 foreach (LANGUAGES as $code) {
-    $urls .= '  <url><loc>' . BASE_URL . path_of($code) . "</loc></url>\n";
+    $alternates .= '    <xhtml:link rel="alternate" hreflang="' . $code . '" href="' . BASE_URL . path_of($code) . "\"/>\n";
+}
+$alternates .= '    <xhtml:link rel="alternate" hreflang="x-default" href="' . BASE_URL . "\"/>\n";
+foreach (LANGUAGES as $code) {
+    $urls .= "  <url>\n    <loc>" . BASE_URL . path_of($code) . "</loc>\n$alternates  </url>\n";
 }
 put("$out/sitemap.xml", <<<XML
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
 $urls</urlset>
 
 XML);

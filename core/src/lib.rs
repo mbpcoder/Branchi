@@ -5,16 +5,20 @@
 //! into the app (e.g. via `flutter_rust_bridge`), the same way RustDesk
 //! splits its `libs/` core from its `flutter/` UI.
 
+pub mod checkout;
 pub mod content_search;
 pub mod credentials;
 pub mod db;
 pub mod ffi;
 pub mod file_history;
 pub mod file_search;
+pub mod force_push;
 pub mod fs_ops;
 pub mod git;
 pub mod history;
 pub mod hooks;
+pub mod image_diff;
+pub mod interactive_rebase;
 pub mod line_stage;
 pub mod logging;
 pub mod merge;

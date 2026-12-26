@@ -117,6 +117,7 @@ class BranchEntry {
     this.lastCommitTime,
     this.remoteCounterpart,
     this.hasUpstream = true,
+    this.upstreamBranch,
     this.ahead = 0,
     this.behind = 0,
     this.base,
@@ -134,6 +135,7 @@ class BranchEntry {
       lastCommitTime: time == null ? null : DateTime.parse(time),
       remoteCounterpart: json['remote_counterpart'] as String?,
       hasUpstream: json['has_upstream'] as bool? ?? true,
+      upstreamBranch: json['upstream_branch'] as String?,
       ahead: json['ahead'] as int? ?? 0,
       behind: json['behind'] as int? ?? 0,
       base: json['base'] as String?,
@@ -160,6 +162,9 @@ class BranchEntry {
   /// Whether a local branch tracks a remote one. Pushing one that doesn't
   /// publishes it.
   final bool hasUpstream;
+
+  /// What the tracked branch is called on its remote, usually [name].
+  final String? upstreamBranch;
 
   /// Commits to push to / pull from [remoteCounterpart].
   final int ahead;
