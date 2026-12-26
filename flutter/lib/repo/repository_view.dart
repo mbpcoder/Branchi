@@ -39,6 +39,9 @@ const double _defaultCommitListWidth = 440;
 const double _minColumnWidth = 160;
 const double _maxColumnWidth = 640;
 
+/// What the columns leave for the commit's details, where they can.
+const double _minDetailWidth = 260;
+
 /// Commits loaded at a time.
 const int _logPageSize = 200;
 
@@ -310,9 +313,26 @@ class RepositoryViewState extends State<RepositoryView> {
     });
   }
 
+  /// The column widths as shown: narrower than the chosen ones where the
+  /// window has no room for those, such as at a high zoom.
+  ({double sidebar, double commitList}) _fitColumns(double available) {
+    // 12 for the two resize handles.
+    final room = available - _minDetailWidth - 12;
+    double fit(double width, double max) =>
+        width <= max ? width : max.clamp(_minColumnWidth, width);
+    final sidebar = fit(_sidebarWidth, room - _commitListWidth);
+    final commitList = fit(_commitListWidth, room - sidebar);
+    return _shownColumns = (sidebar: sidebar, commitList: commitList);
+  }
+
+  ({double sidebar, double commitList}) _shownColumns = (
+    sidebar: _defaultSidebarWidth,
+    commitList: _defaultCommitListWidth,
+  );
+
   void _resizeSidebar(double delta) {
     setState(() {
-      _sidebarWidth = (_sidebarWidth + delta).clamp(
+      _sidebarWidth = (_shownColumns.sidebar + delta).clamp(
         _minColumnWidth,
         _maxColumnWidth,
       );
@@ -321,7 +341,7 @@ class RepositoryViewState extends State<RepositoryView> {
 
   void _resizeCommitList(double delta) {
     setState(() {
-      _commitListWidth = (_commitListWidth + delta).clamp(
+      _commitListWidth = (_shownColumns.commitList + delta).clamp(
         _minColumnWidth,
         _maxColumnWidth,
       );
@@ -1230,6 +1250,8 @@ class RepositoryViewState extends State<RepositoryView> {
     final renamedFrom = _selectedCommits.length == 1
         ? history?.find(_selectedCommits.single.id)?.oldFile
         : null;
+    return LayoutBuilder(builder: (context, constraints) {
+    final columns = _fitColumns(constraints.maxWidth);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1239,7 +1261,7 @@ class RepositoryViewState extends State<RepositoryView> {
           tags: _tags,
           onShowHistory: (ref, label) =>
               unawaited(_showHistoryOf((ref: ref, label: label))),
-          width: _sidebarWidth,
+          width: columns.sidebar,
           onChanged: _loadRepository,
           watchIntervalMinutes: _controller.watcher.intervalMinutes,
           onWatchIntervalChanged: _controller.watcher.setIntervalMinutes,
@@ -1256,7 +1278,7 @@ class RepositoryViewState extends State<RepositoryView> {
           onDragEnd: () => PanelLayoutStore.saveSidebarWidth(_sidebarWidth),
         ),
         SizedBox(
-          width: _commitListWidth,
+          width: columns.commitList,
           child: DecoratedBox(
             decoration: BoxDecoration(
               border: Border(
@@ -1343,6 +1365,7 @@ class RepositoryViewState extends State<RepositoryView> {
         ),
       ],
     );
+    });
   }
 }
 

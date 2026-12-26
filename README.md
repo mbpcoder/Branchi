@@ -113,6 +113,7 @@ That is what Branchi is being built for.
 - Activity log of every git action, grouped by day
 - Keyboard shortcuts for sections, panels and tabs, listed in Settings
 - Light and dark themes and accent colors
+- Interface zoom from 75 % to 200 %
 - Eight interface languages, including Persian, Arabic, Chinese and Spanish
 - No separate Git install needed for everyday work — the git engine is built in
 
@@ -306,7 +307,7 @@ opened in the repository folder. Choose which shell to use in Settings.
 ### Activity and keyboard shortcuts
 The **Activity** panel lists every git action Branchi ran, grouped by day,
 with what it changed and why anything failed. Keyboard shortcuts (on macOS,
-⌘ instead of Ctrl for the sections and ⌥ for Alt):
+⌘ instead of Ctrl for the sections and zoom, and ⌥ for Alt):
 
 | Action | Keys |
 | --- | --- |
@@ -315,8 +316,13 @@ with what it changed and why anything failed. Keyboard shortcuts (on macOS,
 | Show or hide activity | Alt+F9 |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Go to tab 1–9 | Alt+1 … Alt+9 |
+| Zoom in / zoom out / reset zoom | Ctrl++ / Ctrl+- / Ctrl+0 |
 
 The list is also in **Settings → Keyboard shortcuts**.
+
+**Interface zoom** makes everything larger or smaller, from 75 % to 200 %, with
+those keys, in the bottom bar (click the percentage to reset it) or in Settings →
+Appearance.
 
 ### Languages, RTL and calendars
 English, Persian, Arabic, Simplified Chinese, Brazilian Portuguese, Spanish,

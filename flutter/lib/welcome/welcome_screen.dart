@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -20,6 +22,7 @@ import '../theme/app_theme.dart';
 import '../widgets/app_top_bar.dart';
 import '../widgets/bottom_toolbar.dart';
 import '../update/update_banner.dart';
+import '../zoom/interface_zoom.dart';
 import 'folder_update_view.dart';
 import 'welcome_form.dart';
 
@@ -51,11 +54,23 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   /// focus system, so they also work while the terminal has focus (it
   /// would otherwise send the keys to the shell).
   bool _onKey(KeyEvent event) {
-    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) {
-      return false;
-    }
+    if (!mounted) return false;
     final match = AppShortcuts.match(event);
     if (match == null) return false;
+    // Zooming also works in the settings and over dialogs.
+    switch (match.shortcut) {
+      case AppShortcut.zoomIn:
+        InterfaceZoom.zoomIn();
+        return true;
+      case AppShortcut.zoomOut:
+        InterfaceZoom.zoomOut();
+        return true;
+      case AppShortcut.zoomReset:
+        InterfaceZoom.reset();
+        return true;
+      default:
+    }
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
     final controller = _tabs[_activeTabIndex].controller;
     void showSection(RepoSection section) {
       // No sections on a start page; the keys still don't reach the
@@ -86,6 +101,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         final index = match.tabIndex!;
         if (index >= _tabs.length) return false;
         _selectTab(index);
+      case AppShortcut.zoomIn || AppShortcut.zoomOut || AppShortcut.zoomReset:
+        break; // Handled above.
     }
     return true;
   }
@@ -402,6 +419,13 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     _saveState();
   }
 
+  /// A panel's height, less where the window (small, or zoomed) would
+  /// have no room left for the bars and some of the tab's content.
+  double _fitPanel(double height) => math.max(
+        kPanelMinHeight,
+        math.min(height, MediaQuery.sizeOf(context).height - 250),
+      );
+
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<String>(
@@ -467,13 +491,13 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                   onClose: _closeTerminalTab,
                   onAddTab: _addTerminalTab,
                   onHide: _toggleTerminal,
-                  height: tab.terminalHeight,
+                  height: _fitPanel(tab.terminalHeight),
                   onHeightChanged: (value) =>
                       setState(() => tab.terminalHeight = value),
                 ),
               if (tab.isLogsOpen)
                 LogsPanel(
-                  height: tab.logsHeight,
+                  height: _fitPanel(tab.logsHeight),
                   onHeightChanged: (value) =>
                       setState(() => tab.logsHeight = value),
                   onHide: _toggleLogs,

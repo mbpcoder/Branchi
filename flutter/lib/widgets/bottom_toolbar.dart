@@ -5,11 +5,12 @@ import '../logs/action_log.dart';
 import '../logs/action_stats_label.dart';
 import '../shortcuts/app_shortcuts.dart';
 import '../theme/app_theme.dart';
+import '../zoom/zoom_control.dart';
 
 /// The 32px footer: the most recent git action (status dot, action, time)
 /// on the left, with its change counts, opening the Activity panel when
-/// clicked; the active file's type and the Activity (logs) and
-/// Terminal toggles on the right.
+/// clicked; the active file's type, the interface zoom and the Activity
+/// (logs) and Terminal toggles on the right.
 class BottomToolbar extends StatelessWidget {
   const BottomToolbar({
     super.key,
@@ -109,6 +110,8 @@ class BottomToolbar extends StatelessWidget {
               Text(fileTypeLabel!, style: textStyle),
               const SizedBox(width: 16),
             ],
+            const ZoomControl(compact: true),
+            const SizedBox(width: 8),
             _FooterToggle(
               label: translate('activity'),
               tooltip: AppShortcuts.label(AppShortcut.activity),

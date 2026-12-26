@@ -13,6 +13,9 @@ import 'path_tree.dart';
 const int _maxVisibleFileRows = 6;
 const double _fileRowHeight = 34;
 
+/// Enough for the header, a few files and some lines of the diff.
+const double _minHeight = 320;
+
 /// Right-hand pane: metadata for the selected commit(s) plus a per-file
 /// diff viewer, or a loading/empty/error state. With several commits
 /// selected, [diffFiles] is their net change.
@@ -131,7 +134,7 @@ class CommitDetail extends StatelessWidget {
       );
     }
 
-    return Column(
+    final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (header != null)
@@ -143,6 +146,15 @@ class CommitDetail extends StatelessWidget {
         ?subheader,
         Expanded(child: body),
       ],
+    );
+    // Scrolls where it's low, as with a panel open at a high zoom.
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        child: SizedBox(
+          height: math.max(constraints.maxHeight, _minHeight),
+          child: content,
+        ),
+      ),
     );
   }
 }
@@ -554,7 +566,10 @@ class _FileRowState extends State<_FileRow> {
                 left: 12 + (widget.indent == null ? 0 : widget.indent! + 20),
                 right: 12,
               ),
-              child: Row(
+              child: Stack(
+                alignment: AlignmentDirectional.centerEnd,
+                children: [
+                Row(
                 children: [
                   Tooltip(
                     message: statusLabel,
@@ -586,20 +601,9 @@ class _FileRowState extends State<_FileRow> {
                     '−${file.deletions}',
                     style: TextStyle(fontSize: 12, color: b.del),
                   ),
-                  const SizedBox(width: 8),
-                  if (widget.onShowHistory != null)
-                    _action(
-                      b,
-                      translate('history_show'),
-                      Icons.history,
-                      widget.onShowHistory!,
-                    ),
-                  _action(
-                    b,
-                    'Open in editor',
-                    Icons.open_in_new,
-                    widget.onOpen,
-                  ),
+                ],
+                ),
+                _actions(b),
                 ],
               ),
             ),
@@ -609,22 +613,40 @@ class _FileRowState extends State<_FileRow> {
     );
   }
 
-  /// Only visible while the pointer is over the row.
+  /// Only visible while the pointer is over the row, and on top of it, so
+  /// they don't take room from the file's name.
+  Widget _actions(BranchiColors b) => Opacity(
+    opacity: _hovered ? 1 : 0,
+    child: ColoredBox(
+      color: b.hover,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (widget.onShowHistory != null)
+            _action(
+              b,
+              translate('history_show'),
+              Icons.history,
+              widget.onShowHistory!,
+            ),
+          _action(b, 'Open in editor', Icons.open_in_new, widget.onOpen),
+        ],
+      ),
+    ),
+  );
+
   Widget _action(
     BranchiColors b,
     String tooltip,
     IconData icon,
     VoidCallback onPressed,
-  ) => Opacity(
-    opacity: _hovered ? 1 : 0,
-    child: IconButton(
-      tooltip: tooltip,
-      icon: Icon(icon, size: 14, color: b.muted),
-      visualDensity: VisualDensity.compact,
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
-      onPressed: onPressed,
-    ),
+  ) => IconButton(
+    tooltip: tooltip,
+    icon: Icon(icon, size: 14, color: b.muted),
+    visualDensity: VisualDensity.compact,
+    padding: EdgeInsets.zero,
+    constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+    onPressed: onPressed,
   );
 }
 

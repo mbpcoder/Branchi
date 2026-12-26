@@ -18,6 +18,8 @@ import 'settings_widgets.dart';
 import 'ssh_section.dart';
 import 'shell_preferences.dart';
 import '../update/update_settings_section.dart';
+import '../zoom/interface_zoom.dart';
+import '../zoom/zoom_control.dart';
 
 /// The sections listed in the settings page's left navigation, with the
 /// ids accepted by [SettingsPage.initialSection].
@@ -47,7 +49,7 @@ enum SettingsSection {
 /// header with a back chevron, a 220px section list and the selected
 /// section's content (max 720px wide).
 ///
-/// Sections: appearance (theme, accent, language), git (global
+/// Sections: appearance (theme, accent, zoom, language), git (global
 /// user.name/user.email, sign-in, proxy, and the branch watcher: auto-pull for the
 /// open repository + watcher preferences), terminal (shells) and logs.
 class SettingsPage extends StatefulWidget {
@@ -223,9 +225,11 @@ class _SettingsPageState extends State<SettingsPage> {
                     Expanded(
                       child: SingleChildScrollView(
                         key: PageStorageKey(_section),
-                        padding: const EdgeInsets.symmetric(
+                        // Less at the sides in a small or zoomed window.
+                        padding: EdgeInsets.symmetric(
                           vertical: 40,
-                          horizontal: 64,
+                          horizontal:
+                              MediaQuery.sizeOf(context).width < 800 ? 24 : 64,
                         ),
                         child: Align(
                           alignment: AlignmentDirectional.topStart,
@@ -596,6 +600,26 @@ class _AppearanceSection extends StatelessWidget {
         HairlineList(
           children: [
             Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Row(
+                children: [
+                  Expanded(child: Text(translate('interface_zoom'))),
+                  ValueListenableBuilder<int>(
+                    valueListenable: InterfaceZoom.percent,
+                    builder: (context, percent, _) => percent ==
+                            InterfaceZoom.defaultLevel
+                        ? const SizedBox.shrink()
+                        : TextButton(
+                            onPressed: InterfaceZoom.reset,
+                            child: Text(translate('zoom_reset_button')),
+                          ),
+                  ),
+                  const SizedBox(width: 4),
+                  const ZoomControl(),
+                ],
+              ),
+            ),
+            Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Row(
                 children: [
@@ -919,6 +943,12 @@ class _ShortcutsSection extends StatelessWidget {
           (translate('shortcut_next_tab'), AppShortcut.nextTab),
           (translate('shortcut_previous_tab'), AppShortcut.previousTab),
           (translate('shortcut_go_to_tab'), AppShortcut.goToTab),
+        ]),
+        const SizedBox(height: 32),
+        group('interface_zoom', [
+          (translate('zoom_in'), AppShortcut.zoomIn),
+          (translate('zoom_out'), AppShortcut.zoomOut),
+          (translate('zoom_reset'), AppShortcut.zoomReset),
         ]),
       ],
     );

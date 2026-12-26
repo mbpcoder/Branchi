@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -686,14 +687,24 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
               decoration: BoxDecoration(
                 border: BorderDirectional(end: b.hairline),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  ?widget.header,
-                  _buildToolbar(context),
-                  Expanded(child: _buildFileList(context)),
-                  _buildCommitForm(context),
-                ],
+              child: LayoutBuilder(
+                builder: (context, constraints) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ?widget.header,
+                    _buildToolbar(context),
+                    Expanded(child: _buildFileList(context)),
+                    // Scrolls when low, leaving room for the rows above.
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: math.max(0, constraints.maxHeight - 160),
+                      ),
+                      child: SingleChildScrollView(
+                        child: _buildCommitForm(context),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
             Expanded(child: _buildDetail(context)),
@@ -731,17 +742,19 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
         widget.mergeState == null &&
         !widget.showIgnored) {
       return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(translate('changes_no_changes'),
-                style: TextStyle(color: b.muted)),
-            const SizedBox(height: 8),
-            _TextAction(
-              label: translate('changes_refresh'),
-              onTap: widget.onRefresh,
-            ),
-          ],
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(translate('changes_no_changes'),
+                  style: TextStyle(color: b.muted)),
+              const SizedBox(height: 8),
+              _TextAction(
+                label: translate('changes_refresh'),
+                onTap: widget.onRefresh,
+              ),
+            ],
+          ),
         ),
       );
     }
