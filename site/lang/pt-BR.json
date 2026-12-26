@@ -1,0 +1,37 @@
+{
+  "name": "Português (Brasil)", "dir": "ltr",
+  "title": "Branchi: cliente Git gratuito e de código aberto para Windows, macOS e Linux",
+  "description": "Cliente Git para desktop, gratuito e de código aberto. Atualize todos os repositórios de uma pasta de uma vez e veja relatórios de atividade por repositório e autor.",
+  "headline": "Um cliente Git para quem tem muitos repositórios",
+  "lead": "O Branchi é gratuito e de código aberto. Ele cobre o Git do dia a dia, atualiza uma pasta inteira de repositórios com um clique e mostra quem mudou o quê.",
+  "features": "Recursos", "install": "Instalação", "language": "Idioma",
+  "download": "Baixar para Windows", "others": "macOS e Linux",
+  "hero_alt": "Histórico de commits no Branchi, com as branches e o diff",
+  "rows": [
+    {"img": "folder-update", "title": "Atualize uma pasta inteira", "text": "Escolha uma pasta e o Branchi lista todos os repositórios Git dentro dela. Um clique atualiza todos por fast-forward. Repositórios com alterações sem commit ou com a branch divergente são ignorados, e cada linha diz o motivo."},
+    {"img": "report-light", "title": "Veja como o trabalho está indo", "text": "Os relatórios mostram commits, contribuidores, linhas alteradas e os arquivos que mais mudaram em qualquer período. Clique em um contribuidor para ver o relatório dele."},
+    {"img": "changes-light", "title": "Faça commit só do que você quer", "text": "Marque os arquivos do commit ou prepare um único trecho ou linha. Depois faça o commit, ou commit e push em uma só etapa."},
+    {"img": "worktrees", "title": "Trabalhe em várias branches", "text": "Com worktrees, cada branch tem sua própria pasta e aba. As branches são agrupadas em pastas como `feature/` e `hotfix/` e mostram quanto estão à frente ou atrás."}
+  ],
+  "more": "Também inclui",
+  "list": [
+    "Histórico pesquisável com gráfico de commits",
+    "Merge, rebase, cherry-pick, amend e revert",
+    "Stashes, tags, submódulos e hooks do Git",
+    "Pull apenas fast-forward, que nunca sobrescreve alterações sem commit",
+    "Pull automático e programado da branch atual",
+    "Abas para vários repositórios",
+    "Editor de código e terminal integrados",
+    "Proxy HTTP, HTTPS e SOCKS5",
+    "Temas claro e escuro",
+    "Layout da direita para a esquerda e calendário Jalali",
+    "Uso diário sem instalar o Git separadamente"
+  ],
+  "install_title": "Instale o Branchi",
+  "or_download": "Ou baixe o {file} na {link}.",
+  "releases": "página de versões",
+  "mac_note": "O Branchi ainda não é assinado com um Apple Developer ID. Para permitir a primeira execução, use:",
+  "linux_note": "Baixe o arquivo {file} na {link} e execute na mesma pasta:",
+  "copy": "Copiar", "copied": "Copiado",
+  "guide": "Guia completo (em inglês)", "license": "Licença MIT"
+}

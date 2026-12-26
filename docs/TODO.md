@@ -23,5 +23,8 @@ Pending tasks that are blocked on something outside the code.
        `SIGNPATH_SIGNING_POLICY_SLUG`
   5. Each release then waits for you to approve two signing requests (app,
      then installer) in SignPath, within one hour each.
+- [ ] **Turn on GitHub Pages** for the landing page in `site/`: Settings → Pages
+  → Source: **GitHub Actions**, before merging it to `main`. If it was merged
+  first, run the **Pages** workflow by hand afterwards.
 - [x] Add the `SNAPCRAFT_STORE_CREDENTIALS` GitHub Actions secret.
 - [x] Merge `claude/amazing-lovelace-rpkkxu` into `main`, then push a `v0.1.0` tag to run the release.
