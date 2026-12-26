@@ -4,6 +4,7 @@ import '../../l10n/app_locale.dart';
 import '../../theme/app_theme.dart';
 import '../commit_detail.dart';
 import '../commit_list.dart' show formatRelativeTime;
+import '../image_diff.dart';
 import '../models.dart';
 import 'stash.dart';
 
@@ -108,6 +109,7 @@ class StashView extends StatefulWidget {
     required this.onOpenFile,
     required this.filesAsTree,
     required this.onFilesAsTreeChanged,
+    this.loadImages,
   });
 
   /// The [ChangesSwitch].
@@ -117,6 +119,7 @@ class StashView extends StatefulWidget {
   /// Something is being applied, dropped...
   final bool busy;
   final Future<List<DiffFileEntry>> Function(StashEntry stash) loadFiles;
+  final Future<ImageDiff> Function(StashEntry stash, String file)? loadImages;
   final void Function(StashEntry stash, {required bool pop}) onApply;
   final ValueChanged<StashEntry> onDrop;
   final ValueChanged<StashEntry> onBranch;
@@ -229,6 +232,9 @@ class _StashViewState extends State<StashView> {
                     onSelectFile: (path) =>
                         setState(() => _selectedFile = path),
                     onOpenFile: widget.onOpenFile,
+                    loadImages: widget.loadImages == null
+                        ? null
+                        : (file) => widget.loadImages!(selected, file.path),
                     onFilesAsTreeChanged: widget.onFilesAsTreeChanged,
                   ),
           ),

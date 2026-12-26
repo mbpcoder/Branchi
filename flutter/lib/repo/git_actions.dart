@@ -15,13 +15,17 @@ import 'models.dart';
 class GitActionResult {
   const GitActionResult.success()
       : error = null,
-        hook = null;
-  const GitActionResult.failure(this.error, {this.hook});
+        hook = null,
+        rejected = null;
+  const GitActionResult.failure(this.error, {this.hook, this.rejected});
 
   final String? error;
 
   /// The git hook that stopped it, if one did.
   final HookFailure? hook;
+
+  /// Set for a push that the server's branch is in the way of.
+  final PushRejected? rejected;
   bool get isSuccess => error == null;
 }
 
@@ -406,8 +410,8 @@ class GitActions {
 
     final errors = <String>[];
     for (final remote in remoteList) {
-      // The core fetches the remote named by the first path segment of a
-      // remote-tracking branch name, so `<remote>/HEAD` fetches all of it.
+      // The core takes `<remote>/HEAD` as the remote of that name, and
+      // fetches all of it.
       final remoteBranch = '${remote.name}/HEAD';
       final error = await Isolate.run(
         () => ffi.updateBranch(path, remoteBranch, isRemote: true),
@@ -604,13 +608,13 @@ class GitActions {
     // Counted before pushing: what the remote doesn't have yet.
     final target =
         remote == null ? '$name@{upstream}' : 'refs/remotes/$remote/$name';
-    final (error, hook, stats) = await Isolate.run(() {
+    final (error, hook, rejected, stats) = await Isolate.run(() {
       final stats = _tryStats(ffi, path, target, 'refs/heads/$name');
       try {
         ffi.push(path, name, remote, skipHooks: skipHooks);
-        return (null, null, stats);
+        return (null, null, null, stats);
       } on GitFfiException catch (e) {
-        return (e.message, e.hook, stats);
+        return (e.message, e.hook, e.rejected, stats);
       }
     });
     ActionLog.instance.record(
@@ -621,7 +625,7 @@ class GitActions {
     );
     return error == null
         ? const GitActionResult.success()
-        : GitActionResult.failure(error, hook: hook);
+        : GitActionResult.failure(error, hook: hook, rejected: rejected);
   }
 
   /// [rev]'s commit id, or null if it doesn't resolve or can't be read.

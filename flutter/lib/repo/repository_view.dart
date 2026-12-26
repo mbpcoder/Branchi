@@ -13,10 +13,13 @@ import 'column_resize_handle.dart';
 import 'commit_actions.dart';
 import 'commit_detail.dart';
 import 'commit_list.dart';
+import 'detached_head.dart';
 import 'file_history.dart';
 import 'git_actions.dart';
+import 'image_diff.dart';
 import 'git_ffi.dart';
 import 'hooks/hook_failure.dart';
+import 'interactive_rebase.dart';
 import 'merge.dart';
 import 'changes/commit_selection.dart';
 import 'changes/discard_dialog.dart';
@@ -79,6 +82,9 @@ class RepositoryViewState extends State<RepositoryView> {
   List<CommitEntry> _commits = [];
   List<BranchEntry> _branches = [];
   List<TagEntry> _tags = const [];
+
+  /// The commit or tag checked out without a branch, if so.
+  DetachedHead? _detached;
 
   /// The branch or tag whose history is shown (a full ref name), and what
   /// it's called; null for the checked-out branch.
@@ -288,6 +294,7 @@ class RepositoryViewState extends State<RepositoryView> {
 
   /// Checks out [branchName] and reloads.
   Future<void> checkoutBranch(String branchName) async {
+    if (!await leaveDetachedHead(context, widget.path) || !mounted) return;
     final result = await GitActions.checkoutBranch(widget.path, branchName);
     if (!mounted) return;
     if (result.isSuccess) {
@@ -359,9 +366,10 @@ class RepositoryViewState extends State<RepositoryView> {
 
     final request = ++_logRequest;
     try {
-      final (branches, tags) = await (
+      final (branches, tags, detached) = await (
         GitActions.branches(widget.path),
         TagActions.list(widget.path),
+        HeadActions.detached(widget.path),
       ).wait;
       if (!mounted) return;
       final head =
@@ -375,6 +383,7 @@ class RepositoryViewState extends State<RepositoryView> {
         if (request == _logRequest) _setLog(page);
         _branches = branches;
         _tags = tags;
+        _detached = detached;
         _isLoading = false;
       });
       _notifyBranchInfo();
@@ -507,6 +516,8 @@ class RepositoryViewState extends State<RepositoryView> {
     final history = _fileHistory;
     final isCheckedOut =
         history == null ? _logOf == null : history.tip == null;
+    final canRebase = isCheckedOut && branch != null && _mergeState == null;
+    final selected = _selectedCommits;
     final action = await showContextMenu<String>(
       context,
       position,
@@ -525,6 +536,22 @@ class RepositoryViewState extends State<RepositoryView> {
             value: 'cherry_pick',
             child: Text(translate('commit_cherry_pick')
                 .replaceAll('{branch}', branch ?? 'HEAD')),
+          ),
+        if (_detached?.commitId != commit.id)
+          PopupMenuItem(
+            value: 'checkout',
+            child: Text(translate('detached_checkout_commit')),
+          ),
+        if (canRebase && canSquash(selected) && selected.contains(commit))
+          PopupMenuItem(
+            value: 'squash',
+            child: Text(translate('irebase_squash_commits')
+                .replaceAll('{count}', '${selected.length}')),
+          ),
+        if (canRebase && !commit.isMergeCommit)
+          PopupMenuItem(
+            value: 'rebase',
+            child: Text(translate('irebase_menu')),
           ),
         PopupMenuItem(value: 'tag', child: Text(translate('commit_new_tag'))),
         if (history != null)
@@ -552,12 +579,61 @@ class RepositoryViewState extends State<RepositoryView> {
           done: translate('commit_cherry_picked')
               .replaceAll('{branch}', branch ?? 'HEAD'),
         );
+      case 'checkout':
+        await _checkoutDetached(commit.id, commit.shortId);
+      case 'squash':
+        await _rebaseInteractively(
+          selected.last,
+          squash: {for (final c in selected) c.id},
+        );
+      case 'rebase':
+        await _rebaseInteractively(commit);
       case 'tag':
         await _createTag(commit);
       case 'whole':
         _closeFileHistory(select: commit);
     }
   }
+
+  /// Checks out commit id or tag ref [rev], called [name], without a
+  /// branch, after explaining what that means.
+  Future<void> _checkoutDetached(String rev, String name) async {
+    if (!await confirmDetachedCheckout(context, name) || !mounted) return;
+    if (!await leaveDetachedHead(context, widget.path) || !mounted) return;
+    final result = await HeadActions.checkout(widget.path, rev, name);
+    if (!mounted) return;
+    if (result.isSuccess) {
+      _logOf = null;
+    } else {
+      _showError(result.error!);
+    }
+    await _loadRepository(showSpinner: false);
+  }
+
+  Future<void> _rebaseInteractively(
+    CommitEntry oldest, {
+    Set<String> squash = const {},
+  }) async {
+    final branch = _controller.currentBranch ?? 'HEAD';
+    final outcome = await showInteractiveRebase(
+      context,
+      repo: widget.path,
+      oldest: oldest.id,
+      squash: squash,
+    );
+    if (!mounted) return;
+    if (_isStopped(outcome)) {
+      _openChanges();
+    } else if (outcome != null) {
+      _showError(translate('irebase_done').replaceAll('{branch}', branch));
+    }
+    // Also when cancelled: maybe because the branch had changed.
+    await _loadRepository(showSpinner: false);
+  }
+
+  /// Whether a rebase waits for the user in Changes.
+  static bool _isStopped(MergeOutcome? outcome) =>
+      outcome?.result == 'conflicts' || outcome?.result == 'stopped';
 
   void _openChanges() {
     setState(() => _showStashes = false);
@@ -681,7 +757,7 @@ class RepositoryViewState extends State<RepositoryView> {
         break;
       }
     }
-    _controller.updateBranchInfo(head, _branches);
+    _controller.updateBranchInfo(head, _branches, detached: _detached);
   }
 
   Future<void> _loadStatus() async {
@@ -742,6 +818,21 @@ class RepositoryViewState extends State<RepositoryView> {
   }
 
   Future<void> _abortMerge() async {
+    final merge = _mergeState;
+    // At a commit to edit, all of these are the user's own.
+    if (merge != null &&
+        merge.isEditing &&
+        _status.any(
+            (e) => e.staged != null || e.unstaged != FileChangeStatus.new_)) {
+      final confirmed = await confirmDanger(
+        context,
+        title: translate('irebase_abort_title'),
+        body: translate('irebase_abort_body')
+            .replaceAll('{branch}', merge.branch ?? 'HEAD'),
+        action: translate('rebase_abort'),
+      );
+      if (!confirmed || !mounted) return;
+    }
     final error = await MergeActions.abort(widget.path);
     if (!mounted) return;
     if (error != null) _showError(error);
@@ -879,6 +970,7 @@ class RepositoryViewState extends State<RepositoryView> {
       title: translate('stash_branch_title'),
     );
     if (name == null || !mounted) return;
+    if (!await leaveDetachedHead(context, widget.path) || !mounted) return;
     final ok = await _runStash(
       () => StashActions.branch(widget.path, stash, name),
     );
@@ -895,9 +987,12 @@ class RepositoryViewState extends State<RepositoryView> {
           : await MergeActions.continueRebase(widget.path, message);
       if (!mounted) return false;
       await Future.wait([_loadStatus(), _loadRepository(showSpinner: false)]);
-      return outcome.result != 'conflicts';
+      return !_isStopped(outcome);
     } on GitFfiException catch (e) {
-      if (mounted) _showError(e.message);
+      if (!mounted) return false;
+      _showError(e.message);
+      // It may have got further before that.
+      await _loadStatus();
       return false;
     }
   }
@@ -950,6 +1045,8 @@ class RepositoryViewState extends State<RepositoryView> {
       _controller.currentBranchEntry,
       (remote, skipHooks) =>
           _controller.push(remote: remote, skipHooks: skipHooks),
+      onChanged: _controller.refresh,
+      onConflicts: () => _setSection(RepoSection.changes),
     );
     if (!mounted) return true;
     if (result != null && !result.isSuccess) {
@@ -1221,6 +1318,8 @@ class RepositoryViewState extends State<RepositoryView> {
         },
         loadDiff: (entry, {required staged}) =>
             GitActions.workingDiff(widget.path, entry.path, staged: staged),
+        loadImages: (entry, {required staged}) =>
+            ImageDiff.working(widget.path, entry.path, staged: staged),
       );
       // Both stay, so a half-written commit message does too.
       return IndexedStack(
@@ -1235,6 +1334,8 @@ class RepositoryViewState extends State<RepositoryView> {
                   busy: _isStashBusy,
                   loadFiles: (stash) =>
                       StashActions.files(widget.path, stash.id),
+                  loadImages: (stash, file) =>
+                      ImageDiff.stash(widget.path, stash.id, file),
                   onApply: _applyStash,
                   onDrop: _dropStash,
                   onBranch: _branchFromStash,
@@ -1261,6 +1362,9 @@ class RepositoryViewState extends State<RepositoryView> {
           tags: _tags,
           onShowHistory: (ref, label) =>
               unawaited(_showHistoryOf((ref: ref, label: label))),
+          onCheckoutTag: (tag) => unawaited(
+            _checkoutDetached('refs/tags/${tag.name}', tag.name),
+          ),
           width: columns.sidebar,
           onChanged: _loadRepository,
           watchIntervalMinutes: _controller.watcher.intervalMinutes,
@@ -1294,6 +1398,14 @@ class RepositoryViewState extends State<RepositoryView> {
                   onTap: _selectWorkingChanges,
                 ),
                 const Divider(height: 1),
+                if (_detached case final detached?)
+                  DetachedHeadBar(
+                    head: detached,
+                    onNewBranch: () async {
+                      await continueOnNewBranch(context, widget.path, detached);
+                      if (mounted) await _loadRepository(showSpinner: false);
+                    },
+                  ),
                 if (history != null)
                   _HistoryOfBar(
                     label: history.file,
@@ -1355,6 +1467,13 @@ class RepositoryViewState extends State<RepositoryView> {
             filesAsTree: _filesAsTree,
             onSelectFile: (path) => setState(() => _selectedFilePath = path),
             onOpenFile: _openFileInEditor,
+            loadImages: (file) => ImageDiff.commits(
+              widget.path,
+              file.path,
+              oldFile: renamedFrom,
+              oldest: _selectedCommits.last.id,
+              newest: _selectedCommits.first.id,
+            ),
             onShowHistory: history != null
                 ? null
                 : (path) => unawaited(

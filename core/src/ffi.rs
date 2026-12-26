@@ -86,9 +86,10 @@ fn hide_logins(text: &str) -> String {
 }
 
 /// Converts a `Result` into a JSON string of the shape
-/// `{"ok": <value>}` or `{"error": "<message>", "hook": HookFailed | null}`,
-/// where `hook` is the git hook that stopped it, if one did. Unlike
-/// [`result_to_c_string`] this always returns a non-null pointer, which
+/// `{"ok": <value>}` or `{"error": "<message>", "hook": HookFailed | null,
+/// "rejected": PushRejected | null}`, where `hook` is the git hook that
+/// stopped it, if one did, and `rejected` is set for a push that the
+/// server's branch is in the way of. Unlike [`result_to_c_string`] this always returns a non-null pointer, which
 /// callers must still free with [`branchi_free_string`].
 fn result_to_json_c_string<T: Serialize>(result: anyhow::Result<T>) -> *mut c_char {
     let payload = match result {
@@ -96,7 +97,8 @@ fn result_to_json_c_string<T: Serialize>(result: anyhow::Result<T>) -> *mut c_ch
         Err(err) => {
             log::error!("{}", hide_logins(&format!("{err:?}")));
             let hook = err.downcast_ref::<crate::hooks::HookFailed>();
-            serde_json::json!({ "error": error_text(&err), "hook": hook })
+            let rejected = err.downcast_ref::<crate::force_push::PushRejected>();
+            serde_json::json!({ "error": error_text(&err), "hook": hook, "rejected": rejected })
         }
     };
     let text = serde_json::to_string(&payload)
@@ -618,6 +620,41 @@ pub unsafe extern "C" fn branchi_push(
         repo.without_hooks(skip_hooks)
             .push(&name, remote.as_deref())
     });
+    result_to_json_c_string(result)
+}
+
+/// What force pushing local branch `name` would do:
+/// `{"ok": ForcePushPreview}` or `{"error": "..."}`.
+///
+/// # Safety
+/// All arguments must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_force_push_preview(
+    path: *const c_char,
+    name: *const c_char,
+) -> *mut c_char {
+    let name = c_str_to_string(name);
+    json_result(path, |repo| repo.force_push_preview(&name))
+}
+
+/// Force pushes local branch `name`, only if the server's is still on commit
+/// `lease` (from [`branchi_force_push_preview`]).
+/// Returns `{"ok": null}` or `{"error": "..."}`.
+///
+/// # Safety
+/// All arguments must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_force_push(
+    path: *const c_char,
+    name: *const c_char,
+    lease: *const c_char,
+    skip_hooks: bool,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let name = c_str_to_string(name);
+    let lease = c_str_to_string(lease);
+    let result = GitRepo::open(&path)
+        .and_then(|repo| repo.without_hooks(skip_hooks).force_push(&name, &lease));
     result_to_json_c_string(result)
 }
 
@@ -1309,6 +1346,37 @@ pub unsafe extern "C" fn branchi_skip_rebase_commit(path: *const c_char) -> *mut
     result_to_json_c_string(result)
 }
 
+/// The commits an interactive rebase from commit `oldest` on would go over,
+/// as `{"ok": RebaseRange}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `path` and `oldest` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_rebase_range(
+    path: *const c_char,
+    oldest: *const c_char,
+) -> *mut c_char {
+    let oldest = c_str_to_string(oldest);
+    json_result(path, |repo| repo.rebase_range(&oldest))
+}
+
+/// Starts an interactive rebase; `plan` is JSON `InteractiveRebase`. Once
+/// stopped, it is continued, skipped and aborted like any other rebase.
+/// Returns `{"ok": MergeOutcome}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `path` and `plan` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_interactive_rebase(
+    path: *const c_char,
+    plan: *const c_char,
+) -> *mut c_char {
+    let plan = c_str_to_string(plan);
+    json_result(path, |repo| repo.interactive_rebase(&parse_json(&plan)?))
+}
+
 unsafe fn json_result<T: Serialize>(
     path: *const c_char,
     run: impl FnOnce(&mut GitRepo) -> anyhow::Result<T>,
@@ -1523,6 +1591,24 @@ pub unsafe extern "C" fn branchi_file_commit_diff(
     )
 }
 
+/// Both sides of a changed image, as `{"ok": ImageDiff}`. `options` is a
+/// JSON `ImageDiffQuery`.
+///
+/// # Safety
+/// `path` and `options` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_image_diff(
+    path: *const c_char,
+    options: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let options = c_str_to_string(options);
+    result_to_json_c_string(
+        parse_json(&options).and_then(|options| GitRepo::open(&path)?.image_diff(&options)),
+    )
+}
+
 /// The checked-out commit, as `{"ok": LastCommit | null}`.
 ///
 /// # Safety
@@ -1615,6 +1701,50 @@ pub unsafe extern "C" fn branchi_stage_lines(
     result_to_c_string(
         parse_json(&options).and_then(|options| GitRepo::open(&path)?.stage_lines(&file, &options)),
     )
+}
+
+/// Renames local branch `name`, which keeps tracking the same branch.
+///
+/// # Safety
+/// Every pointer must be a valid, NUL-terminated UTF-8 C string that
+/// outlives the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_rename_branch(
+    path: *const c_char,
+    name: *const c_char,
+    new_name: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let name = c_str_to_string(name);
+    let new_name = c_str_to_string(new_name);
+    result_to_c_string(GitRepo::open(&path).and_then(|repo| repo.rename_branch(&name, &new_name)))
+}
+
+/// Checks out commit or tag `rev` without a branch, see
+/// [`GitRepo::checkout_detached`].
+///
+/// # Safety
+/// Every pointer must be a valid, NUL-terminated UTF-8 C string that
+/// outlives the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_checkout_detached(
+    path: *const c_char,
+    rev: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let rev = c_str_to_string(rev);
+    result_to_c_string(GitRepo::open(&path).and_then(|repo| repo.checkout_detached(&rev)))
+}
+
+/// Where HEAD is when it's on no branch, as `{"ok": DetachedHead | null}`.
+///
+/// # Safety
+/// `path` must be a valid, NUL-terminated UTF-8 C string that outlives the
+/// call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_detached_head(path: *const c_char) -> *mut c_char {
+    let path = c_str_to_string(path);
+    result_to_json_c_string(GitRepo::open(&path).and_then(|repo| repo.detached_head()))
 }
 
 /// Every tag, as `{"ok": [TagInfo, ...]}`.

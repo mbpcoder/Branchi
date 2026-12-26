@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../l10n/app_locale.dart';
 import '../report/report_controller.dart';
 import '../settings/watcher_preferences.dart';
 import '../todo/todo_controller.dart';
 import 'branch_watcher.dart';
+import 'detached_head.dart';
 import 'git_actions.dart';
 import 'models.dart';
 
@@ -66,11 +68,15 @@ class RepoController extends ChangeNotifier {
   }
 
   String? _currentBranch;
+  DetachedHead? _detached;
   List<BranchEntry> _branches = const [];
   int _changesCount = 0;
 
   /// The current (HEAD) local branch, or `null` (detached / not loaded).
   String? get currentBranch => _currentBranch;
+
+  /// The commit or tag checked out without a branch, if so.
+  DetachedHead? get detached => _detached;
 
   /// All branches (local and remote-tracking).
   List<BranchEntry> get branches => _branches;
@@ -92,8 +98,13 @@ class RepoController extends ChangeNotifier {
   bool _disposed = false;
 
   /// Called by [RepositoryView] whenever it (re)loads branches.
-  void updateBranchInfo(String? headBranch, List<BranchEntry> branches) {
+  void updateBranchInfo(
+    String? headBranch,
+    List<BranchEntry> branches, {
+    DetachedHead? detached,
+  }) {
     _currentBranch = headBranch;
+    _detached = detached;
     _branches = branches;
     _notify();
   }
@@ -137,7 +148,11 @@ class RepoController extends ChangeNotifier {
     if (_isPushing) return const GitActionResult.success();
     final branch = _currentBranch;
     if (branch == null) {
-      return const GitActionResult.failure('No current branch to push.');
+      return GitActionResult.failure(
+        _detached == null
+            ? 'No current branch to push.'
+            : translate('detached_no_branch'),
+      );
     }
     _isPushing = true;
     _notify();
@@ -171,7 +186,11 @@ class RepoController extends ChangeNotifier {
     if (_isPulling) return const GitActionResult.success();
     final branch = _currentBranch;
     if (branch == null) {
-      return const GitActionResult.failure('No current branch to pull.');
+      return GitActionResult.failure(
+        _detached == null
+            ? 'No current branch to pull.'
+            : translate('detached_no_branch'),
+      );
     }
     _isPulling = true;
     _notify();

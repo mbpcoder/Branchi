@@ -61,6 +61,8 @@ pub enum MergeResult {
     FastForward,
     Committed,
     Conflicts,
+    /// An interactive rebase stopped at a commit to edit.
+    Stopped,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -94,6 +96,9 @@ pub struct MergeState {
     pub onto: Option<String>,
     pub step: usize,
     pub total: usize,
+    pub interactive: bool,
+    /// An interactive rebase stopped so the last commit can be amended.
+    pub editing: bool,
 }
 
 const SQUASH_MSG: &str = "SQUASH_MSG";
@@ -298,6 +303,8 @@ impl GitRepo {
             onto: None,
             step: 0,
             total: 0,
+            interactive: false,
+            editing: false,
         }))
     }
 
@@ -452,6 +459,9 @@ impl GitRepo {
     /// Continues a rebase stopped on conflicts: commits the resolved commit
     /// (with `message`, or its original message) and replays the rest.
     pub fn continue_rebase(&self, message: Option<&str>) -> Result<MergeOutcome> {
+        if self.is_rebasing_interactively() {
+            return self.continue_interactive_rebase(message);
+        }
         let mut rebase = self
             .repo
             .open_rebase(None)
@@ -467,6 +477,9 @@ impl GitRepo {
 
     /// Drops the commit the rebase stopped on and goes on with the rest.
     pub fn skip_rebase_commit(&self) -> Result<MergeOutcome> {
+        if self.is_rebasing_interactively() {
+            return self.skip_interactive_rebase_commit();
+        }
         let mut rebase = self
             .repo
             .open_rebase(None)
@@ -485,6 +498,9 @@ impl GitRepo {
     }
 
     fn abort_rebase(&self) -> Result<()> {
+        if self.is_rebasing_interactively() {
+            return self.abort_interactive_rebase();
+        }
         let mut rebase = self
             .repo
             .open_rebase(None)
@@ -543,6 +559,9 @@ impl GitRepo {
     }
 
     fn rebase_state(&self) -> Result<Option<MergeState>> {
+        if self.is_rebasing_interactively() {
+            return Ok(Some(self.interactive_rebase_state()?));
+        }
         if !self.is_rebasing() {
             return Ok(None);
         }
@@ -575,6 +594,8 @@ impl GitRepo {
             onto,
             step: current.map_or(0, |i| i + 1),
             total,
+            interactive: false,
+            editing: false,
         }))
     }
 

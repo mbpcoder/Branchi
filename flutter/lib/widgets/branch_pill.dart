@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../l10n/app_locale.dart';
 import '../repo/confirm_dialog.dart';
+import '../repo/detached_head.dart';
 import '../repo/file_explorer.dart';
 import '../repo/git_actions.dart';
 import '../repo/repo_controller.dart';
@@ -85,8 +86,14 @@ class _BranchPillState extends State<BranchPill> {
   }
 
   Future<void> _checkout(String name) async {
+    if (!await leaveDetachedHead(context, _repo)) return;
     final result = await widget.controller.checkout(name);
     if (!result.isSuccess) _showError(result.error!);
+  }
+
+  Future<void> _newBranchHere(DetachedHead head) async {
+    await continueOnNewBranch(context, _repo, head);
+    if (mounted) widget.controller.refresh();
   }
 
   Future<void> _new() async {
@@ -280,6 +287,7 @@ class _BranchPillState extends State<BranchPill> {
   Widget build(BuildContext context) {
     final b = context.branchi;
     final current = widget.controller.currentBranch;
+    final detached = widget.controller.detached;
     final local = widget.controller.branches.where((br) => !br.isRemote).toList()
       ..sort((x, y) => x.name.compareTo(y.name));
     // Checked out in another folder, so it can only be opened there.
@@ -310,6 +318,15 @@ class _BranchPillState extends State<BranchPill> {
           child: Divider(height: 1),
         ),
         _heading(translate('switch_branch')),
+        if (detached != null)
+          MenuItemButton(
+            onPressed: () => _newBranchHere(detached),
+            leadingIcon: Icon(Icons.add, size: 14, color: b.accent),
+            child: Text(
+              translate('detached_new_branch'),
+              style: TextStyle(color: b.accent),
+            ),
+          ),
         for (final branch in local)
           MenuItemButton(
             onPressed: branch.isHead
@@ -336,7 +353,8 @@ class _BranchPillState extends State<BranchPill> {
           ),
       ],
       builder: (context, menu, _) => Tooltip(
-        message: translate('branch_pill_tip'),
+        message:
+            translate(detached == null ? 'branch_pill_tip' : 'detached_info'),
         child: Material(
           color: Colors.transparent,
           shape: StadiumBorder(side: b.hairline),
@@ -349,15 +367,22 @@ class _BranchPillState extends State<BranchPill> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.call_split, size: 12, color: b.muted),
+                  Icon(
+                    detached == null ? Icons.call_split : Icons.commit,
+                    size: 12,
+                    color: detached == null ? b.muted : b.mod,
+                  ),
                   const SizedBox(width: 6),
                   Flexible(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 200),
                       child: Text(
-                        current ?? '—',
+                        current ?? detached?.label ?? '—',
                         overflow: TextOverflow.ellipsis,
-                        style: b.mono(fontSize: 12),
+                        style: b.mono(
+                          fontSize: 12,
+                          color: detached == null ? null : b.mod,
+                        ),
                       ),
                     ),
                   ),

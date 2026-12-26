@@ -76,12 +76,17 @@ That is what Branchi is being built for.
 
 - The full history of any branch or tag, searchable by message, author or
   commit id, with file-by-file diffs
+- Image diffs: the old and new picture side by side, with a swipe divider or
+  as an onion skin
 - A commit graph that shows where branches split and merge
 - Amend, undo, revert or cherry-pick a commit
+- Check out any commit or tag, with a warning before commits on no branch
+  are lost
+- Interactive rebase: squash, reorder, reword, edit or drop commits
 - Tags: create, push and delete them
 - Branches grouped into folders (`feature/`, `hotfix/`, …) and a separate
   Remote section with each remote (`origin`, `upstream`, …) on its own
-- Merge, rebase, create and delete branches from a branch's right-click
+- Merge, rebase, create, rename and delete branches from a branch's right-click
   menu; deleting a branch with unmerged commits asks a second time
 - Stage or unstage files, hunks or single lines
 - Revert files and commit — or commit and push in one step
@@ -96,6 +101,7 @@ That is what Branchi is being built for.
 - Git hooks: add, edit and turn them off; Branchi runs them when you commit,
   merge and push
 - Fetch, pull (fast-forward) and push, publish new branches, plus remote management
+- Force push with a lease: never over commits someone else pushed meanwhile
 - Browser login for GitHub and GitLab, self-hosted servers included, through
   [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager);
   each repository can use its own account
@@ -199,12 +205,20 @@ all of it by message, author or commit id, and open any commit to see its
 diff file by file. The graph beside the commits shows where branches split
 and merge. Right-click a commit to revert or tag it, or to amend or
 undo it if it's the last one. To cherry-pick, right-click a branch or tag,
-choose **Show history**, then right-click the commit there. The **Changes**
+choose **Show history**, then right-click the commit there. **Check out this
+commit…**, or **Check out tag…** on a tag, shows the files as they were then;
+you're on no branch until you create one there, and Branchi asks before
+leaving commits that no branch or tag has. The **Changes**
 view stages, unstages and reverts files and commits, or commits and pushes
 in one step. Right-click a file or folder to discard its changes, or use
 **Discard all** for everything unstaged. To stage part of a file, use
 **Stage hunk** in its diff, or click line numbers (Shift+click for a range).
 The **Files** view is a file tree with a built-in code editor.
+
+A changed image (PNG, JPEG, GIF, WebP, BMP, ICO) is shown before and after,
+**side by side**, with a **swipe** divider or as an **onion skin**, with its
+dimensions and file size. An SVG opens as a text diff; choose **Image** above it
+to see the pictures.
 
 **Show history** lists the commits that changed one file in History, also from
 before it was renamed, with what each one changed in it. It's in the right-click menu
@@ -224,6 +238,14 @@ the ticked files, with or without new files. Switch from **Files** to
 branch from it. A stash never overwrites a file you have changed since:
 Branchi stops and names the file.
 
+### Interactive rebase
+Right-click a commit in **History** and choose **Interactive rebase from
+here…** to pick, reword, squash, fix up, edit, drop or drag to reorder it and
+the newer commits of the current branch; select several in a row to get
+**Squash commits…**. If it stops on a conflict or at a commit to edit, go on,
+skip or abort in **Changes**, also after restarting Branchi. The branch only
+moves once everything succeeded, and `ORIG_HEAD` keeps the old state.
+
 ### Branches
 Local branches are grouped into folders by their prefix (`feature/`,
 `hotfix/`, `release/`, …), and a separate **Remote** section lists every
@@ -231,8 +253,10 @@ remote (`origin`, `upstream`, …) with its own branches, PhpStorm style. Each
 local branch shows how far it is ahead of or behind the base branch (`main`
 by default, or any branch you pick). Right-click a branch to check it out,
 update it, merge it into the current branch, rebase onto it, merge the base
-branch into it, start a new branch from it, push it or delete it. **Push to…**
-pushes it to another remote without changing the one it tracks. Deleting a
+branch into it, start a new branch from it, push it, rename it or delete it.
+**Push to…** pushes it to another remote without changing the one it tracks.
+Renaming a branch doesn't rename it on the server: the next push creates it
+there under its new name, after asking, and tracks that one. Deleting a
 remote branch deletes it on the server; deleting a local branch with commits
 that aren't in the base branch asks a second time and says how many commits
 would be lost.
@@ -270,7 +294,15 @@ Fetch, pull and push from the top bar. Pushing a new branch publishes it: it
 is created on the remote and tracked from then on. Pulls are fast-forward only, so your
 branch is never rewritten behind your back. Uncommitted changes are kept;
 if an incoming change would overwrite one, the pull stops and changes
-nothing. The **branch watcher** can pull
+nothing.
+
+After an amend, undo or rebase, **Force push…** in a branch's right-click menu
+replaces it on the server (`git push --force-with-lease`). It first says how
+many commits that drops, and refuses if someone has pushed since you last
+fetched. A push refused because the server has other commits offers the ways
+out: fetch, pull, merge or rebase, and force push last.
+
+The **branch watcher** can pull
 the current branch on a schedule, only when the working tree is clean, and
 notify you when new commits arrive.
 
