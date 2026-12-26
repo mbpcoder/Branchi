@@ -316,7 +316,7 @@ const Map<String, String> esTranslations = {
   'cherry_pick_abort': 'Abortar cherry-pick',
   'cherry_pick_banner': 'Cherry-pick de "{message}"',
   'file_history_empty': 'Ningún commit ha cambiado este archivo todavía.',
-  'file_history_open_commit': 'Mostrar en Historial',
+  'file_history_whole_commit': 'Mostrar el commit completo',
   'file_history_renamed': 'Renombrado desde {path}',
   'history_show': 'Mostrar historial',
   'history_showing': 'Historial de {name}',

@@ -13,7 +13,7 @@ import 'column_resize_handle.dart';
 import 'commit_actions.dart';
 import 'commit_detail.dart';
 import 'commit_list.dart';
-import 'file_history_dialog.dart';
+import 'file_history.dart';
 import 'git_actions.dart';
 import 'git_ffi.dart';
 import 'hooks/hook_failure.dart';
@@ -81,6 +81,9 @@ class RepositoryViewState extends State<RepositoryView> {
   /// it's called; null for the checked-out branch.
   ({String ref, String label})? _logOf;
   String _logSearch = '';
+
+  /// The file whose history is shown instead of the branch's.
+  FileHistory? _fileHistory;
 
   /// Where the next page of [_commits] continues; see [LogPage].
   String? _logTip;
@@ -163,6 +166,7 @@ class RepositoryViewState extends State<RepositoryView> {
       _selectedCommits = [];
       _commits = [];
       _logOf = null;
+      _fileHistory = null;
       _logSearch = '';
       _lastCommit = null;
       _diffFiles = [];
@@ -219,12 +223,15 @@ class RepositoryViewState extends State<RepositoryView> {
         unawaited(_loadStatus());
       } else if (current == RepoSection.history &&
           _selectedCommits.isEmpty &&
-          _commits.isNotEmpty) {
-        _selectCommit(_commits.first);
+          _shownCommits.isNotEmpty) {
+        _selectCommit(_shownCommits.first);
       }
     }
     setState(() {});
   }
+
+  /// The commits listed in History.
+  List<CommitEntry> get _shownCommits => _fileHistory?.commits ?? _commits;
 
   void _setSection(RepoSection section) {
     _controller.section = section;
@@ -232,6 +239,7 @@ class RepositoryViewState extends State<RepositoryView> {
 
   /// Switches to History with [commit] selected (from the Report).
   void _showCommit(ReportCommit commit) {
+    _fileHistory = null;
     _setSection(RepoSection.history);
     final listed = _commits.where((c) => c.id == commit.id);
     _selectCommit(
@@ -258,6 +266,7 @@ class RepositoryViewState extends State<RepositoryView> {
     required String email,
     DateTime? time,
   }) {
+    _fileHistory = null;
     _setSection(RepoSection.history);
     final listed = _commits.where((c) => c.id == id);
     _selectCommit(
@@ -350,7 +359,9 @@ class RepositoryViewState extends State<RepositoryView> {
       });
       _notifyBranchInfo();
       unawaited(_loadStatus());
-      if (_commits.isNotEmpty && !_isViewingChanges && _logSearch.isEmpty) {
+      if (_fileHistory case final history?) {
+        unawaited(_refreshFileHistory(history));
+      } else if (_commits.isNotEmpty && !_isViewingChanges && _logSearch.isEmpty) {
         final listedIds = {for (final c in _commits) c.id};
         final stillListed =
             _selectedCommits.isNotEmpty &&
@@ -455,7 +466,12 @@ class RepositoryViewState extends State<RepositoryView> {
         (of?.ref.startsWith('refs/heads/') ?? false)) {
       of = null;
     }
-    if (of == _logOf) return;
+    final wasFile = _fileHistory != null;
+    _fileHistory = null;
+    if (of == _logOf) {
+      if (wasFile) _closeFileHistory();
+      return;
+    }
     _logOf = of;
     await _reloadLog();
     if (mounted && _commits.isNotEmpty) await _selectCommit(_commits.first);
@@ -468,6 +484,9 @@ class RepositoryViewState extends State<RepositoryView> {
     final last = _lastCommit;
     final isLast = last?.id == commit.id && _mergeState == null;
     final branch = _controller.currentBranch;
+    final history = _fileHistory;
+    final isCheckedOut =
+        history == null ? _logOf == null : history.tip == null;
     final action = await showContextMenu<String>(
       context,
       position,
@@ -476,7 +495,7 @@ class RepositoryViewState extends State<RepositoryView> {
           PopupMenuItem(value: 'amend', child: Text(translate('commit_amend'))),
         if (isLast && last!.canUndo)
           PopupMenuItem(value: 'undo', child: Text(translate('commit_undo'))),
-        if (_logOf == null)
+        if (isCheckedOut)
           PopupMenuItem(
             value: 'revert',
             child: Text(translate('commit_revert')),
@@ -488,6 +507,11 @@ class RepositoryViewState extends State<RepositoryView> {
                 .replaceAll('{branch}', branch ?? 'HEAD')),
           ),
         PopupMenuItem(value: 'tag', child: Text(translate('commit_new_tag'))),
+        if (history != null)
+          PopupMenuItem(
+            value: 'whole',
+            child: Text(translate('file_history_whole_commit')),
+          ),
       ],
     );
     if (!mounted) return;
@@ -510,6 +534,8 @@ class RepositoryViewState extends State<RepositoryView> {
         );
       case 'tag':
         await _createTag(commit);
+      case 'whole':
+        _closeFileHistory(select: commit);
     }
   }
 
@@ -932,22 +958,70 @@ class RepositoryViewState extends State<RepositoryView> {
     });
   }
 
-  /// Shows the commits that changed [relativePath].
-  void _showFileHistory(String relativePath) => unawaited(
-        showFileHistory(
-          context,
-          widget.path,
-          relativePath,
-          onOpenCommit: (commit) => _showCommitById(
-            commit.id,
-            summary: commit.summary,
-            author: commit.author,
-            email: commit.email,
-            time: commit.time,
-          ),
-          onOpenFile: () => _openFileInEditor(relativePath),
-        ),
+  /// Shows the commits that changed [file] (relative to the repository) in
+  /// History, from [tip] on or else the checked-out commit.
+  Future<void> _showFileHistory(String file, {String? tip}) async {
+    final history = FileHistory(widget.path, file, tip: tip);
+    setState(() {
+      _fileHistory = history;
+      _selectedCommits = [];
+      _diffFiles = [];
+    });
+    _setSection(RepoSection.history);
+    await _loadFileHistory(history);
+  }
+
+  Future<void> _loadFileHistory(FileHistory history) async {
+    try {
+      await history.load(
+        onFound: () {
+          if (!mounted || !identical(history, _fileHistory)) return false;
+          setState(() {});
+          if (_selectedCommits.isEmpty &&
+              _section == RepoSection.history &&
+              history.commits.isNotEmpty) {
+            unawaited(_selectCommit(history.commits.first));
+          }
+          return true;
+        },
       );
+    } catch (error) {
+      if (!mounted || !identical(history, _fileHistory)) return;
+      setState(() {});
+      _showError('$error');
+    }
+  }
+
+  /// Loads the shown file's history anew, keeping the place in it.
+  Future<void> _refreshFileHistory(FileHistory old) async {
+    final history = FileHistory(widget.path, old.file, tip: old.tip);
+    bool isCurrent() => mounted && identical(old, _fileHistory);
+    try {
+      await history.load(atLeast: old.commits.length, onFound: isCurrent);
+    } catch (error) {
+      if (isCurrent()) _showError('$error');
+      return;
+    }
+    if (!isCurrent()) return;
+    setState(() => _fileHistory = history);
+    if (_section == RepoSection.history &&
+        history.commits.isNotEmpty &&
+        !_selectedCommits.every((c) => history.find(c.id) != null)) {
+      await _selectCommit(history.commits.first);
+    }
+  }
+
+  /// Back to the branch's history, with all changes of [select] or else of
+  /// the selected commits.
+  void _closeFileHistory({CommitEntry? select}) {
+    setState(() => _fileHistory = null);
+    final commits = select == null ? _selectedCommits : [select];
+    if (commits.isNotEmpty) {
+      unawaited(_selectCommits(commits));
+    } else if (_commits.isNotEmpty) {
+      unawaited(_selectCommit(_commits.first));
+    }
+  }
 
   void _showError(String message) {
     ScaffoldMessenger.of(
@@ -975,7 +1049,10 @@ class RepositoryViewState extends State<RepositoryView> {
     });
 
     try {
-      final diff = commits.length == 1
+      final history = _fileHistory;
+      final diff = history != null
+          ? await history.diff(commits)
+          : commits.length == 1
           ? await GitActions.commitDiff(widget.path, commits.single.id)
           : await GitActions.commitRangeDiff(
               widget.path,
@@ -1055,8 +1132,10 @@ class RepositoryViewState extends State<RepositoryView> {
           email: hunk.email,
           time: hunk.time,
         ),
-        onShowHistory: (path) => _showFileHistory(
-          p.split(p.relative(path, from: widget.path)).join('/'),
+        onShowHistory: (path) => unawaited(
+          _showFileHistory(
+            p.split(p.relative(path, from: widget.path)).join('/'),
+          ),
         ),
         repoPath: widget.path,
         rebasing: _mergeState?.isRebase ?? false,
@@ -1108,7 +1187,7 @@ class RepositoryViewState extends State<RepositoryView> {
         onCommit: _commit,
         onCommitAndPush: _commitAndPush,
         onOpenFile: (entry) => _openFileInEditor(entry.path),
-        onShowHistory: (entry) => _showFileHistory(entry.path),
+        onShowHistory: (entry) => unawaited(_showFileHistory(entry.path)),
         onRefresh: () => unawaited(_loadStatus()),
         lastCommit: _lastCommit,
         onAmend: _amend,
@@ -1147,6 +1226,10 @@ class RepositoryViewState extends State<RepositoryView> {
         ],
       );
     }
+    final history = _fileHistory;
+    final renamedFrom = _selectedCommits.length == 1
+        ? history?.find(_selectedCommits.single.id)?.oldFile
+        : null;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1189,20 +1272,34 @@ class RepositoryViewState extends State<RepositoryView> {
                   onTap: _selectWorkingChanges,
                 ),
                 const Divider(height: 1),
-                if (_logOf != null)
+                if (history != null)
+                  _HistoryOfBar(
+                    label: history.file,
+                    closeTooltip: translate('close'),
+                    onClose: _closeFileHistory,
+                  )
+                else if (_logOf != null)
                   _HistoryOfBar(
                     label: _logOf!.label,
+                    closeTooltip: translate('history_back'),
                     onClose: () => unawaited(_showHistoryOf(null)),
                   ),
                 Expanded(
                   child: CommitList(
-                    key: ValueKey(widget.path),
-                    commits: _commits,
-                    search: _logSearch,
-                    onSearch: _searchLog,
-                    isLoading: _isLogLoading,
-                    hasMore: _logNext != null,
-                    onLoadMore: _loadMoreLog,
+                    key: ValueKey((widget.path, history?.file)),
+                    commits: _shownCommits,
+                    // The commits between a file's are missing.
+                    showGraph: history == null,
+                    emptyText: history == null
+                        ? null
+                        : translate('file_history_empty'),
+                    search: history == null ? _logSearch : '',
+                    onSearch: history == null ? _searchLog : null,
+                    isLoading: history?.hasMore ?? _isLogLoading,
+                    hasMore: history?.hasMore ?? _logNext != null,
+                    onLoadMore: history == null
+                        ? _loadMoreLog
+                        : () => unawaited(_loadFileHistory(history)),
                     tags: _tagsByCommit,
                     onMenu: _showCommitMenu,
                     selectedIds: _isViewingChanges
@@ -1222,6 +1319,12 @@ class RepositoryViewState extends State<RepositoryView> {
         ),
         Expanded(
           child: CommitDetail(
+            subheader: history == null || _selectedCommits.isEmpty
+                ? null
+                : _FileCommitBar(
+                    renamedFrom: renamedFrom,
+                    onShowWhole: _closeFileHistory,
+                  ),
             commits: _selectedCommits,
             diffFiles: _diffFiles,
             isLoading: _isDiffLoading,
@@ -1230,8 +1333,12 @@ class RepositoryViewState extends State<RepositoryView> {
             filesAsTree: _filesAsTree,
             onSelectFile: (path) => setState(() => _selectedFilePath = path),
             onOpenFile: _openFileInEditor,
-            onShowHistory: _showFileHistory,
-            onFilesAsTreeChanged: _setFilesAsTree,
+            onShowHistory: history != null
+                ? null
+                : (path) => unawaited(
+                    _showFileHistory(path, tip: _logOf == null ? null : _logTip),
+                  ),
+            onFilesAsTreeChanged: history == null ? _setFilesAsTree : null,
           ),
         ),
       ],
@@ -1239,11 +1346,53 @@ class RepositoryViewState extends State<RepositoryView> {
   }
 }
 
-/// Says that another branch's (or a tag's) history is shown, and goes back.
+/// Above a commit's change to one file: its name before, if the commit
+/// renamed it, and a way to the commit's other changes.
+class _FileCommitBar extends StatelessWidget {
+  const _FileCommitBar({required this.renamedFrom, required this.onShowWhole});
+
+  final String? renamedFrom;
+  final VoidCallback onShowWhole;
+
+  @override
+  Widget build(BuildContext context) {
+    final b = context.branchi;
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(32, 8, 24, 0),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              renamedFrom == null
+                  ? ''
+                  : translate(
+                      'file_history_renamed',
+                    ).replaceAll('{path}', renamedFrom!),
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: b.mod),
+            ),
+          ),
+          TextButton(
+            onPressed: onShowWhole,
+            child: Text(translate('file_history_whole_commit')),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Says that another branch's, a tag's or a file's history is shown, and
+/// goes back.
 class _HistoryOfBar extends StatelessWidget {
-  const _HistoryOfBar({required this.label, required this.onClose});
+  const _HistoryOfBar({
+    required this.label,
+    required this.closeTooltip,
+    required this.onClose,
+  });
 
   final String label;
+  final String closeTooltip;
   final VoidCallback onClose;
 
   @override
@@ -1263,7 +1412,7 @@ class _HistoryOfBar extends StatelessWidget {
             ),
           ),
           IconButton(
-            tooltip: translate('history_back'),
+            tooltip: closeTooltip,
             visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.close, size: 14),
             onPressed: onClose,

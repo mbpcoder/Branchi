@@ -205,8 +205,8 @@ in one step. Right-click a file or folder to discard its changes, or use
 **Stage hunk** in its diff, or click line numbers (Shift+click for a range).
 The **Files** view is a file tree with a built-in code editor.
 
-**Show history** lists the commits that changed one file, also from before it
-was renamed, with what each one changed in it. It's in the right-click menu
+**Show history** lists the commits that changed one file in History, also from
+before it was renamed, with what each one changed in it. It's in the right-click menu
 of a file in Files and Changes, in the editor's footer, and next to each file
 of a commit.
 

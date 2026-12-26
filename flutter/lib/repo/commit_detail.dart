@@ -30,7 +30,11 @@ class CommitDetail extends StatelessWidget {
     this.onFilesAsTreeChanged,
     this.onShowHistory,
     this.header,
+    this.subheader,
   });
+
+  /// Between the header and the changed files.
+  final Widget? subheader;
 
   /// Shown instead of the commits' own header, e.g. for a stash.
   final Widget? header;
@@ -136,6 +140,7 @@ class CommitDetail extends StatelessWidget {
           _CommitHeader(commit: commits.single)
         else
           _RangeHeader(commits: commits),
+        ?subheader,
         Expanded(child: body),
       ],
     );

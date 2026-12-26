@@ -316,7 +316,7 @@ const Map<String, String> jaTranslations = {
   'cherry_pick_abort': 'チェリーピックを中止',
   'cherry_pick_banner': '「{message}」をチェリーピック中',
   'file_history_empty': 'このファイルを変更したコミットはまだありません。',
-  'file_history_open_commit': '履歴で表示',
+  'file_history_whole_commit': 'コミット全体を表示',
   'file_history_renamed': '{path} から名前を変更',
   'history_show': '履歴を表示',
   'history_showing': '{name} の履歴',

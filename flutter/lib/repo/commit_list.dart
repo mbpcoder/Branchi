@@ -28,7 +28,11 @@ class CommitList extends StatefulWidget {
     this.tags = const {},
     this.onMenu,
     this.showGraph = true,
+    this.emptyText,
   });
+
+  /// Said when there are no commits, in place of the usual text.
+  final String? emptyText;
 
   /// Whether branches are drawn; needs all commits, without gaps.
   final bool showGraph;
@@ -221,9 +225,10 @@ class _CommitListState extends State<CommitList> {
                   child: widget.isLoading
                       ? _spinner(b)
                       : Text(
-                          translate(widget.search.isEmpty
-                              ? 'history_empty'
-                              : 'history_no_matches'),
+                          widget.emptyText ??
+                              translate(widget.search.isEmpty
+                                  ? 'history_empty'
+                                  : 'history_no_matches'),
                           style: TextStyle(color: b.muted),
                         ),
                 )

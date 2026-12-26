@@ -316,7 +316,7 @@ const Map<String, String> ruTranslations = {
   'cherry_pick_abort': 'Прервать cherry-pick',
   'cherry_pick_banner': 'Cherry-pick: «{message}»',
   'file_history_empty': 'Ни один коммит ещё не менял этот файл.',
-  'file_history_open_commit': 'Показать в истории',
+  'file_history_whole_commit': 'Показать весь коммит',
   'file_history_renamed': 'Переименован из {path}',
   'history_show': 'Показать историю',
   'history_showing': 'История {name}',

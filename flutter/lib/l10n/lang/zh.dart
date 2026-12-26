@@ -316,7 +316,7 @@ const Map<String, String> zhTranslations = {
   'cherry_pick_abort': '中止拣选',
   'cherry_pick_banner': '正在拣选“{message}”',
   'file_history_empty': '还没有提交更改过此文件。',
-  'file_history_open_commit': '在历史中显示',
+  'file_history_whole_commit': '显示整个提交',
   'file_history_renamed': '由 {path} 重命名',
   'history_show': '显示历史',
   'history_showing': '{name} 的历史',
