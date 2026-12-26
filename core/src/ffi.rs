@@ -1523,6 +1523,24 @@ pub unsafe extern "C" fn branchi_file_commit_diff(
     )
 }
 
+/// Both sides of a changed image, as `{"ok": ImageDiff}`. `options` is a
+/// JSON `ImageDiffQuery`.
+///
+/// # Safety
+/// `path` and `options` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_image_diff(
+    path: *const c_char,
+    options: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let options = c_str_to_string(options);
+    result_to_json_c_string(
+        parse_json(&options).and_then(|options| GitRepo::open(&path)?.image_diff(&options)),
+    )
+}
+
 /// The checked-out commit, as `{"ok": LastCommit | null}`.
 ///
 /// # Safety

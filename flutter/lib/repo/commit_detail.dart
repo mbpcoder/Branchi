@@ -5,7 +5,9 @@ import 'package:flutter/services.dart';
 
 import '../l10n/app_locale.dart';
 import '../theme/app_theme.dart';
+import 'changes/image_diff_view.dart';
 import 'commit_list.dart' show formatCommitDate;
+import 'image_diff.dart';
 import 'models.dart';
 import 'path_tree.dart';
 
@@ -34,7 +36,11 @@ class CommitDetail extends StatelessWidget {
     this.onShowHistory,
     this.header,
     this.subheader,
+    this.loadImages,
   });
+
+  /// Loads both sides of a changed image; null shows its patch instead.
+  final Future<ImageDiff> Function(DiffFileEntry file)? loadImages;
 
   /// Between the header and the changed files.
   final Widget? subheader;
@@ -121,12 +127,16 @@ class CommitDetail extends StatelessWidget {
           Expanded(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(32, 0, 32, 24),
-              child: _PatchView(
+              child: FileDiffView(
                 key: ValueKey(
                   '${commits.firstOrNull?.id}..${commits.lastOrNull?.id}:'
                   '${selectedFile.path}',
                 ),
-                file: selectedFile,
+                path: selectedFile.path,
+                loadImages: loadImages == null
+                    ? null
+                    : () => loadImages!(selectedFile),
+                text: _PatchView(file: selectedFile),
               ),
             ),
           ),
@@ -717,7 +727,7 @@ List<_DiffLine> _parsePatch(String patch) {
 }
 
 class _PatchView extends StatefulWidget {
-  const _PatchView({super.key, required this.file});
+  const _PatchView({required this.file});
 
   final DiffFileEntry file;
 

@@ -76,6 +76,8 @@ That is what Branchi is being built for.
 
 - The full history of any branch or tag, searchable by message, author or
   commit id, with file-by-file diffs
+- Image diffs: the old and new picture side by side, with a swipe divider or
+  as an onion skin
 - A commit graph that shows where branches split and merge
 - Amend, undo, revert or cherry-pick a commit
 - Tags: create, push and delete them
@@ -205,6 +207,11 @@ in one step. Right-click a file or folder to discard its changes, or use
 **Discard all** for everything unstaged. To stage part of a file, use
 **Stage hunk** in its diff, or click line numbers (Shift+click for a range).
 The **Files** view is a file tree with a built-in code editor.
+
+A changed image (PNG, JPEG, GIF, WebP, BMP, ICO) is shown before and after,
+**side by side**, with a **swipe** divider or as an **onion skin**, with its
+dimensions and file size. An SVG opens as a text diff; choose **Image** above it
+to see the pictures.
 
 **Show history** lists the commits that changed one file in History, also from
 before it was renamed, with what each one changed in it. It's in the right-click menu

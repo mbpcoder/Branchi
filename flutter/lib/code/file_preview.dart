@@ -42,6 +42,13 @@ Future<OpenFileKind> detectOpenFileKind(String path) async {
   }
 }
 
+/// Whether [path] is named like an image Flutter can decode.
+bool isImagePath(String path) => _imageExtensions.contains(
+      p.extension(path).replaceFirst('.', '').toLowerCase(),
+    );
+
+bool isSvgPath(String path) => p.extension(path).toLowerCase() == '.svg';
+
 String formatFileSize(int bytes) {
   if (bytes < 1024) return '$bytes B';
   if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';

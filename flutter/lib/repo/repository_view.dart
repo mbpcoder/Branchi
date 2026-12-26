@@ -15,6 +15,7 @@ import 'commit_detail.dart';
 import 'commit_list.dart';
 import 'file_history.dart';
 import 'git_actions.dart';
+import 'image_diff.dart';
 import 'git_ffi.dart';
 import 'hooks/hook_failure.dart';
 import 'merge.dart';
@@ -1221,6 +1222,8 @@ class RepositoryViewState extends State<RepositoryView> {
         },
         loadDiff: (entry, {required staged}) =>
             GitActions.workingDiff(widget.path, entry.path, staged: staged),
+        loadImages: (entry, {required staged}) =>
+            ImageDiff.working(widget.path, entry.path, staged: staged),
       );
       // Both stay, so a half-written commit message does too.
       return IndexedStack(
@@ -1235,6 +1238,8 @@ class RepositoryViewState extends State<RepositoryView> {
                   busy: _isStashBusy,
                   loadFiles: (stash) =>
                       StashActions.files(widget.path, stash.id),
+                  loadImages: (stash, file) =>
+                      ImageDiff.stash(widget.path, stash.id, file),
                   onApply: _applyStash,
                   onDrop: _dropStash,
                   onBranch: _branchFromStash,
@@ -1355,6 +1360,13 @@ class RepositoryViewState extends State<RepositoryView> {
             filesAsTree: _filesAsTree,
             onSelectFile: (path) => setState(() => _selectedFilePath = path),
             onOpenFile: _openFileInEditor,
+            loadImages: (file) => ImageDiff.commits(
+              widget.path,
+              file.path,
+              oldFile: renamedFrom,
+              oldest: _selectedCommits.last.id,
+              newest: _selectedCommits.first.id,
+            ),
             onShowHistory: history != null
                 ? null
                 : (path) => unawaited(
