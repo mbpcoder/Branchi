@@ -577,6 +577,7 @@ class GitFfi {
             lib.lookupFunction<_Str2, _Str2>('branchi_file_history'),
         _fileCommitDiff =
             lib.lookupFunction<_Str4, _Str4>('branchi_file_commit_diff'),
+        _imageDiff = lib.lookupFunction<_Str2, _Str2>('branchi_image_diff'),
         _logPage = lib.lookupFunction<_Str2, _Str2>('branchi_log_page'),
         _lastCommit = lib.lookupFunction<_Str1, _Str1>('branchi_last_commit'),
         _amend = lib.lookupFunction<_Str2, _Str2>('branchi_amend'),
@@ -717,6 +718,7 @@ class GitFfi {
   final _SetPruneOnFetchDart _setPruneOnFetch;
   final _Str2 _fileHistory;
   final _Str4 _fileCommitDiff;
+  final _Str2 _imageDiff;
   final _Str2 _logPage;
   final _Str1 _lastCommit;
   final _Str2 _amend;
@@ -1358,6 +1360,13 @@ class GitFfi {
       _withStrings(
         [path, commitId, file, oldFile],
         (p) => _consumeJsonList(_fileCommitDiff(p[0], p[1], p[2], p[3])),
+      );
+
+  /// Both sides of a changed image, as raw decoded JSON (`old`, `new`).
+  /// [options] is a JSON `ImageDiffQuery`.
+  Map<String, dynamic> imageDiff(String path, String options) => _withStrings(
+        [path, options],
+        (p) => _consumeJsonMap(_imageDiff(p[0], p[1])),
       );
 
   /// The checked-out commit; null before the first one.

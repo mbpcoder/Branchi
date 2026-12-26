@@ -8,8 +8,10 @@ import '../l10n/app_locale.dart';
 import '../theme/app_theme.dart';
 import '../widgets/context_menu.dart';
 import 'changes/commit_selection.dart';
+import 'changes/image_diff_view.dart';
 import 'changes/unified_diff_view.dart';
 import 'commit_actions.dart';
+import 'image_diff.dart';
 import 'merge.dart';
 import 'models.dart';
 import 'path_tree.dart';
@@ -99,6 +101,7 @@ class WorkingChangesDetail extends StatefulWidget {
     required this.loadIgnoredFolder,
     this.header,
     this.loadDiff,
+    this.loadImages,
     this.mergeState,
     this.onResolveConflict,
     this.onAbortMerge,
@@ -175,6 +178,10 @@ class WorkingChangesDetail extends StatefulWidget {
   /// a placeholder instead.
   final Future<String?> Function(StatusEntry entry, {required bool staged})?
       loadDiff;
+
+  /// Loads both sides of a changed image, for the same change.
+  final Future<ImageDiff> Function(StatusEntry entry, {required bool staged})?
+      loadImages;
 
   /// A merge waiting to be finished: shows a banner, the conflicted files
   /// with resolve buttons, and turns Commit into "Finish merge".
@@ -1263,7 +1270,21 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
             ],
           ),
         ),
-        Expanded(child: _buildDiffBody(context)),
+        Expanded(
+          child: FileDiffView(
+            key: ValueKey(sel),
+            path: entry.path,
+            revision: _diffRequest,
+            padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 20),
+            loadImages: widget.loadImages == null
+                ? null
+                : () => widget.loadImages!(
+                      entry,
+                      staged: sel.section == _Section.staged,
+                    ),
+            text: _buildDiffBody(context),
+          ),
+        ),
       ],
     );
   }
