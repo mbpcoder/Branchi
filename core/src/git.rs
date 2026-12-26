@@ -10,7 +10,9 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use git2::{Diff, DiffOptions, Repository, StatusOptions};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{LazyLock, Mutex};
 
 /// See [`GitRepo::unmerged_commits`].
 #[derive(Debug, Clone, Serialize)]
@@ -693,8 +695,12 @@ impl GitRepo {
                 base_names.iter().any(|b| b == &name) || (is_remote && name.ends_with("/HEAD"));
             let merged_into = match (base_tip, branch.get().target()) {
                 (Some(base_tip), Some(tip))
+                    // A branch at the base's own commit, e.g. a new one,
+                    // doesn't count as merged. Otherwise it is when it has
+                    // nothing the base lacks.
                     if !is_base
-                        && self.is_merged(tip, base_tip)
+                        && tip != base_tip
+                        && matches!(self.ahead_behind(tip, base_tip), Some((0, _)))
                         && !(!is_remote && self.never_moved(&name)) =>
                 {
                     base.as_ref().map(|(name, _)| name.clone())
@@ -718,9 +724,9 @@ impl GitRepo {
                 (Some((cmp_name, cmp_tip)), Some(tip))
                     if !is_remote && !compare_names.iter().any(|n| n == &name) =>
                 {
-                    match self.repo.graph_ahead_behind(tip, *cmp_tip) {
-                        Ok((a, b)) => (Some(cmp_name.clone()), a, b),
-                        Err(_) => (None, 0, 0),
+                    match self.ahead_behind(tip, *cmp_tip) {
+                        Some((a, b)) => (Some(cmp_name.clone()), a, b),
+                        None => (None, 0, 0),
                     }
                 }
                 _ => (None, 0, 0),
@@ -748,6 +754,35 @@ impl GitRepo {
         }
 
         Ok(result)
+    }
+
+    /// How many commits `tip` has that `other` lacks, and the reverse.
+    ///
+    /// Reading the history for it can take a second in a large repository,
+    /// and the branches are listed again after every action. The answer for
+    /// two commits never changes, so it's remembered while the app runs;
+    /// except in a shallow clone, which can get more history.
+    fn ahead_behind(&self, tip: git2::Oid, other: git2::Oid) -> Option<(usize, usize)> {
+        type Counts = HashMap<(git2::Oid, git2::Oid), (usize, usize)>;
+        static KNOWN: LazyLock<Mutex<Counts>> = LazyLock::new(Default::default);
+        const MAX_KNOWN: usize = 50_000;
+        // Whole entries are written at once, so a panic leaves no bad ones.
+        let known = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+
+        if self.repo.is_shallow() {
+            return self.repo.graph_ahead_behind(tip, other).ok();
+        }
+        if let Some(counts) = known().get(&(tip, other)) {
+            return Some(*counts);
+        }
+        // Not while holding the lock: other repositories needn't wait.
+        let counts = self.repo.graph_ahead_behind(tip, other).ok()?;
+        let mut known = known();
+        if known.len() >= MAX_KNOWN {
+            known.clear();
+        }
+        known.insert((tip, other), counts);
+        Some(counts)
     }
 
     /// The remote branch matching local branch `name` and how far apart
@@ -791,7 +826,7 @@ impl GitRepo {
                 .and_then(|b| b.get().target()),
         );
         let (ahead, behind) = tips
-            .and_then(|(local, remote)| self.repo.graph_ahead_behind(local, remote).ok())
+            .and_then(|(local, remote)| self.ahead_behind(local, remote))
             .unwrap_or((0, 0));
         (Some(counterpart), ahead, behind)
     }
@@ -851,17 +886,6 @@ impl GitRepo {
             }
             Err(_) => false,
         }
-    }
-
-    /// Whether every commit of `tip` is already in `base_tip`. A branch that
-    /// points at the same commit as the base (e.g. a new branch with no
-    /// commits yet) doesn't count as merged.
-    fn is_merged(&self, tip: git2::Oid, base_tip: git2::Oid) -> bool {
-        tip != base_tip
-            && self
-                .repo
-                .graph_descendant_of(base_tip, tip)
-                .unwrap_or(false)
     }
 
     /// Stage a file (equivalent to `git add <path>`).
@@ -2530,6 +2554,42 @@ mod tests {
         assert_eq!(hunks.len(), 1);
         assert_eq!(hunks[0].lines, 2);
         assert_eq!(hunks[0].commit_id, None);
+    }
+
+    #[test]
+    fn branch_counts_follow_new_commits() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        repo.repo.set_head("refs/heads/main").unwrap();
+        repo.commit("1", "A", "a@example.com").unwrap();
+        let first = repo.repo.refname_to_id("HEAD").unwrap();
+        let first = repo.repo.find_commit(first).unwrap();
+        repo.repo.branch("topic", &first, false).unwrap();
+        let topic = || {
+            // Opened anew each time, as the app does.
+            let branches = GitRepo::open(dir.path()).unwrap().branches().unwrap();
+            let topic = branches.into_iter().find(|b| b.name == "topic").unwrap();
+            (topic.base_ahead, topic.base_behind, topic.merged_into)
+        };
+        assert_eq!(topic(), (0, 0, None));
+        repo.commit("2", "A", "a@example.com").unwrap();
+        assert_eq!((topic().0, topic().1), (0, 1));
+
+        repo.checkout_branch("topic").unwrap();
+        repo.commit("3", "A", "a@example.com").unwrap();
+        assert_eq!(topic(), (1, 1, None));
+        repo.commit("4", "A", "a@example.com").unwrap();
+        assert_eq!(topic(), (2, 1, None));
+
+        // The base gets all of it.
+        let tip = repo.repo.refname_to_id("refs/heads/topic").unwrap();
+        repo.repo
+            .reference("refs/heads/main", tip, true, "")
+            .unwrap();
+        assert_eq!(topic(), (0, 0, None));
+        repo.checkout_branch("main").unwrap();
+        repo.commit("5", "A", "a@example.com").unwrap();
+        assert_eq!(topic(), (0, 1, Some("main".to_string())));
     }
 
     #[test]
