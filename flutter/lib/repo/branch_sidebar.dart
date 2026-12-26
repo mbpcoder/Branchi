@@ -10,6 +10,7 @@ import 'choose_remote.dart';
 import 'file_explorer.dart';
 import 'confirm_dialog.dart';
 import 'detached_head.dart';
+import 'force_push.dart';
 import 'git_actions.dart';
 import 'hooks/hook_failure.dart';
 import 'merge.dart';
@@ -421,7 +422,19 @@ class _BranchSidebarState extends State<BranchSidebar> {
         skipHooks: skipHooks,
       ),
       chooseTarget: chooseTarget,
+      onChanged: widget.onChanged,
+      onConflicts: widget.onMergeConflicts,
     );
+    if (!mounted || result == null) return;
+    if (result.isSuccess) {
+      widget.onChanged();
+    } else {
+      _showError(result.error!);
+    }
+  }
+
+  Future<void> _forcePush(BranchEntry branch) async {
+    final result = await forcePush(context, widget.repoPath, branch.name);
     if (!mounted || result == null) return;
     if (result.isSuccess) {
       widget.onChanged();
@@ -667,6 +680,11 @@ class _BranchSidebarState extends State<BranchSidebar> {
             value: 'push_to',
             child: Text(translate('bs_push_to')),
           ),
+        if (!branch.isRemote && branch.hasUpstream)
+          PopupMenuItem(
+            value: 'force_push',
+            child: Text(translate('force_push')),
+          ),
         if (!branch.isRemote)
           PopupMenuItem(
             value: 'rename',
@@ -688,6 +706,9 @@ class _BranchSidebarState extends State<BranchSidebar> {
         break;
       case 'push_to':
         await _push(branch, chooseTarget: true);
+        break;
+      case 'force_push':
+        await _forcePush(branch);
         break;
       case 'history':
         widget.onShowHistory!(

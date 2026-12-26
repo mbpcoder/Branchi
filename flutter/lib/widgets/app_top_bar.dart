@@ -552,6 +552,9 @@ class _RemoteActions extends StatelessWidget {
                           remote: remote,
                           skipHooks: skipHooks,
                         ),
+                        onChanged: controller.refresh,
+                        onConflicts: () =>
+                            controller.section = RepoSection.changes,
                       ),
                     ),
             child: label(translate(isNew ? 'publish' : 'push'), controller.isPushing, b.bg),

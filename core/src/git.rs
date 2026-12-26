@@ -762,7 +762,7 @@ impl GitRepo {
     }
 
     /// Where `remote`'s branch `name` is stored here, e.g. `origin/main`.
-    fn tracking_branch(&self, remote: &str, name: &str) -> Option<String> {
+    pub(crate) fn tracking_branch(&self, remote: &str, name: &str) -> Option<String> {
         let source = format!("refs/heads/{name}");
         let remote = self.repo.find_remote(remote).ok()?;
         let tracking = fetch_refspecs(&remote)
@@ -1296,11 +1296,7 @@ impl GitRepo {
         };
 
         self.before_push(&remote, &refname)?;
-        self.push_refspec(
-            &remote,
-            &format!("{refname}:{refname}"),
-            &format!("push branch: {name}"),
-        )?;
+        self.push_branch(&remote, &refname, name)?;
 
         if publish {
             // Written directly: `set_upstream` needs a tracking ref, which a
@@ -1331,7 +1327,7 @@ impl GitRepo {
 
     /// The remote local branch `name` tracks a branch of
     /// (`branch.<name>.remote`).
-    fn upstream_remote(&self, name: &str) -> Result<String> {
+    pub(crate) fn upstream_remote(&self, name: &str) -> Result<String> {
         let remote = self
             .repo
             .branch_upstream_remote(&format!("refs/heads/{name}"))
@@ -1360,6 +1356,19 @@ impl GitRepo {
     /// in errors. Unlike a bare `Remote::push`, a ref the server refuses
     /// (e.g. a protected branch) is an error too.
     pub(crate) fn push_refspec(&self, remote_name: &str, refspec: &str, what: &str) -> Result<()> {
+        self.push_refspec_if(remote_name, refspec, what, |_| Ok(()))
+    }
+
+    /// [`push_refspec`](Self::push_refspec), if `check` agrees. It gets the
+    /// id the ref has on the server (`None` if it isn't there) before
+    /// anything is sent; its error stops the push.
+    pub(crate) fn push_refspec_if(
+        &self,
+        remote_name: &str,
+        refspec: &str,
+        what: &str,
+        check: impl Fn(Option<git2::Oid>) -> std::result::Result<(), git2::Error>,
+    ) -> Result<()> {
         let mut remote = self
             .repo
             .find_remote(remote_name)
@@ -1375,6 +1384,11 @@ impl GitRepo {
                 *rejected.borrow_mut() = Some(message.to_string());
             }
             Ok(())
+        });
+        // `src` is what the server has, `dst` what it gets.
+        callbacks.push_negotiation(|updates| {
+            let there = updates.first().map(|update| update.src());
+            check(there.filter(|id| !id.is_zero()))
         });
         let mut push_options = git2::PushOptions::new();
         push_options.remote_callbacks(callbacks);

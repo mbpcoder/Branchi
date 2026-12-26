@@ -8,16 +8,23 @@ import 'package:path/path.dart' as p;
 /// Thrown by [GitFfi]'s JSON-returning calls (log/branches/commitDiff) when
 /// the underlying git operation fails.
 class GitFfiException implements Exception {
-  GitFfiException(this.message, {this.hook});
+  GitFfiException(this.message, {this.hook, this.rejected});
 
   final String message;
 
   /// The git hook that stopped it, if one did.
   final HookFailure? hook;
 
+  /// Set for a push that the server's branch is in the way of.
+  final PushRejected? rejected;
+
   @override
   String toString() => message;
 }
+
+/// Why an ordinary push was refused: the server's branch has commits that
+/// aren't known here yet, or that are but aren't in the local branch.
+enum PushRejected { fetchFirst, diverged }
 
 /// A git hook that refused an action, and what it printed.
 class HookFailure {
@@ -432,6 +439,12 @@ class GitFfi {
         _push = lib.lookupFunction<_Strings3FlagNative, _Strings3Flag>(
           'branchi_push',
         ),
+        _forcePushPreview = lib.lookupFunction<_Strings2, _Strings2>(
+          'branchi_force_push_preview',
+        ),
+        _forcePush = lib.lookupFunction<_Strings3FlagNative, _Strings3Flag>(
+          'branchi_force_push',
+        ),
         _hooks = lib.lookupFunction<_Strings1, _Strings1>('branchi_hooks'),
         _readHook = lib.lookupFunction<_Strings2, _Strings2>(
           'branchi_read_hook',
@@ -652,6 +665,8 @@ class GitFfi {
   final _WorkingDiffDart _workingDiff;
   final _Strings2Flag _commit;
   final _Strings3Flag _push;
+  final _Strings2 _forcePushPreview;
+  final _Strings3Flag _forcePush;
   final _Strings1 _hooks;
   final _Strings2 _readHook;
   final _Strings3 _saveHook;
@@ -1244,6 +1259,27 @@ class GitFfi {
         (p, remote) => _consumeJson(_push(p[0], p[1], remote, skipHooks)),
       );
 
+  /// What force pushing local branch [name] would do, as raw decoded JSON.
+  /// Throws a [GitFfiException] on failure.
+  Map<String, dynamic> forcePushPreview(String path, String name) =>
+      _withStrings(
+        [path, name],
+        (p) => _consumeJsonMap(_forcePushPreview(p[0], p[1])),
+      );
+
+  /// Force pushes local branch [name] if the server's is still on commit
+  /// [lease]. Throws a [GitFfiException] on failure.
+  void forcePush(
+    String path,
+    String name,
+    String lease, {
+    bool skipHooks = false,
+  }) =>
+      _withStrings(
+        [path, name, lease],
+        (p) => _consumeJson(_forcePush(p[0], p[1], p[2], skipHooks)),
+      );
+
   /// The hooks folder and its hooks, as raw decoded JSON. Throws a
   /// [GitFfiException] on failure.
   Map<String, dynamic> hooks(String path) =>
@@ -1660,6 +1696,11 @@ class GitFfi {
     return GitFfiException(
       response['error'] as String,
       hook: hook == null ? null : HookFailure.fromJson(hook),
+      rejected: switch (response['rejected']) {
+        'fetch_first' => PushRejected.fetchFirst,
+        'diverged' => PushRejected.diverged,
+        _ => null,
+      },
     );
   }
 

@@ -12,6 +12,7 @@ pub mod db;
 pub mod ffi;
 pub mod file_history;
 pub mod file_search;
+pub mod force_push;
 pub mod fs_ops;
 pub mod git;
 pub mod history;

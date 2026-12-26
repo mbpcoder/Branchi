@@ -86,9 +86,10 @@ fn hide_logins(text: &str) -> String {
 }
 
 /// Converts a `Result` into a JSON string of the shape
-/// `{"ok": <value>}` or `{"error": "<message>", "hook": HookFailed | null}`,
-/// where `hook` is the git hook that stopped it, if one did. Unlike
-/// [`result_to_c_string`] this always returns a non-null pointer, which
+/// `{"ok": <value>}` or `{"error": "<message>", "hook": HookFailed | null,
+/// "rejected": PushRejected | null}`, where `hook` is the git hook that
+/// stopped it, if one did, and `rejected` is set for a push that the
+/// server's branch is in the way of. Unlike [`result_to_c_string`] this always returns a non-null pointer, which
 /// callers must still free with [`branchi_free_string`].
 fn result_to_json_c_string<T: Serialize>(result: anyhow::Result<T>) -> *mut c_char {
     let payload = match result {
@@ -96,7 +97,8 @@ fn result_to_json_c_string<T: Serialize>(result: anyhow::Result<T>) -> *mut c_ch
         Err(err) => {
             log::error!("{}", hide_logins(&format!("{err:?}")));
             let hook = err.downcast_ref::<crate::hooks::HookFailed>();
-            serde_json::json!({ "error": error_text(&err), "hook": hook })
+            let rejected = err.downcast_ref::<crate::force_push::PushRejected>();
+            serde_json::json!({ "error": error_text(&err), "hook": hook, "rejected": rejected })
         }
     };
     let text = serde_json::to_string(&payload)
@@ -618,6 +620,41 @@ pub unsafe extern "C" fn branchi_push(
         repo.without_hooks(skip_hooks)
             .push(&name, remote.as_deref())
     });
+    result_to_json_c_string(result)
+}
+
+/// What force pushing local branch `name` would do:
+/// `{"ok": ForcePushPreview}` or `{"error": "..."}`.
+///
+/// # Safety
+/// All arguments must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_force_push_preview(
+    path: *const c_char,
+    name: *const c_char,
+) -> *mut c_char {
+    let name = c_str_to_string(name);
+    json_result(path, |repo| repo.force_push_preview(&name))
+}
+
+/// Force pushes local branch `name`, only if the server's is still on commit
+/// `lease` (from [`branchi_force_push_preview`]).
+/// Returns `{"ok": null}` or `{"error": "..."}`.
+///
+/// # Safety
+/// All arguments must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_force_push(
+    path: *const c_char,
+    name: *const c_char,
+    lease: *const c_char,
+    skip_hooks: bool,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let name = c_str_to_string(name);
+    let lease = c_str_to_string(lease);
+    let result = GitRepo::open(&path)
+        .and_then(|repo| repo.without_hooks(skip_hooks).force_push(&name, &lease));
     result_to_json_c_string(result)
 }
 
