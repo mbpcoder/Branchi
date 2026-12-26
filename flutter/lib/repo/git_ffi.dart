@@ -560,6 +560,10 @@ class GitFfi {
         _skipRebase = lib.lookupFunction<_Str1, _Str1>(
           'branchi_skip_rebase_commit',
         ),
+        _rebaseRange =
+            lib.lookupFunction<_Str2, _Str2>('branchi_rebase_range'),
+        _interactiveRebase =
+            lib.lookupFunction<_Str2, _Str2>('branchi_interactive_rebase'),
         _fileHistory =
             lib.lookupFunction<_Str2, _Str2>('branchi_file_history'),
         _fileCommitDiff =
@@ -716,6 +720,8 @@ class GitFfi {
   final _Str2 _rebase;
   final _Str2 _continueRebase;
   final _Str1 _skipRebase;
+  final _Str2 _rebaseRange;
+  final _Str2 _interactiveRebase;
 
   /// Rebases the current branch onto [onto]; returns the decoded outcome.
   Map<String, dynamic> rebase(String path, String onto) =>
@@ -742,6 +748,20 @@ class GitFfi {
   /// Skips the commit the rebase stopped on.
   Map<String, dynamic> skipRebaseCommit(String path) =>
       _withStrings([path], (p) => _consumeJsonMap(_skipRebase(p[0])));
+
+  /// The commits from [oldest] to the end of the current branch.
+  Map<String, dynamic> rebaseRange(String path, String oldest) => _withStrings(
+        [path, oldest],
+        (p) => _consumeJsonMap(_rebaseRange(p[0], p[1])),
+      );
+
+  /// Starts an interactive rebase with [plan], in JSON; returns the decoded
+  /// outcome.
+  Map<String, dynamic> interactiveRebase(String path, String plan) =>
+      _withStrings(
+        [path, plan],
+        (p) => _consumeJsonMap(_interactiveRebase(p[0], p[1])),
+      );
 
   /// Runs [call] with [args] as native strings, freeing them afterwards.
   T _withStrings<T>(List<String> args, T Function(List<Pointer<Utf8>>) call) {

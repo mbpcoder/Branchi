@@ -78,6 +78,7 @@ That is what Branchi is being built for.
   commit id, with file-by-file diffs
 - A commit graph that shows where branches split and merge
 - Amend, undo, revert or cherry-pick a commit
+- Interactive rebase: squash, reorder, reword, edit or drop commits
 - Tags: create, push and delete them
 - Branches grouped into folders (`feature/`, `hotfix/`, …) and a separate
   Remote section with each remote (`origin`, `upstream`, …) on its own
@@ -223,6 +224,14 @@ the ticked files, with or without new files. Switch from **Files** to
 **Stashes** to see what each one holds and apply, pop or drop it, or create a
 branch from it. A stash never overwrites a file you have changed since:
 Branchi stops and names the file.
+
+### Interactive rebase
+Right-click a commit in **History** and choose **Interactive rebase from
+here…** to pick, reword, squash, fix up, edit, drop or drag to reorder it and
+the newer commits of the current branch; select several in a row to get
+**Squash commits…**. If it stops on a conflict or at a commit to edit, go on,
+skip or abort in **Changes**, also after restarting Branchi. The branch only
+moves once everything succeeded, and `ORIG_HEAD` keeps the old state.
 
 ### Branches
 Local branches are grouped into folders by their prefix (`feature/`,

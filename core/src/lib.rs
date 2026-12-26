@@ -15,6 +15,7 @@ pub mod fs_ops;
 pub mod git;
 pub mod history;
 pub mod hooks;
+pub mod interactive_rebase;
 pub mod line_stage;
 pub mod logging;
 pub mod merge;
