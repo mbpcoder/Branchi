@@ -19,6 +19,7 @@ import 'git_actions.dart';
 import 'image_diff.dart';
 import 'git_ffi.dart';
 import 'hooks/hook_failure.dart';
+import 'interactive_rebase.dart';
 import 'merge.dart';
 import 'changes/commit_selection.dart';
 import 'changes/discard_dialog.dart';
@@ -515,6 +516,8 @@ class RepositoryViewState extends State<RepositoryView> {
     final history = _fileHistory;
     final isCheckedOut =
         history == null ? _logOf == null : history.tip == null;
+    final canRebase = isCheckedOut && branch != null && _mergeState == null;
+    final selected = _selectedCommits;
     final action = await showContextMenu<String>(
       context,
       position,
@@ -538,6 +541,17 @@ class RepositoryViewState extends State<RepositoryView> {
           PopupMenuItem(
             value: 'checkout',
             child: Text(translate('detached_checkout_commit')),
+          ),
+        if (canRebase && canSquash(selected) && selected.contains(commit))
+          PopupMenuItem(
+            value: 'squash',
+            child: Text(translate('irebase_squash_commits')
+                .replaceAll('{count}', '${selected.length}')),
+          ),
+        if (canRebase && !commit.isMergeCommit)
+          PopupMenuItem(
+            value: 'rebase',
+            child: Text(translate('irebase_menu')),
           ),
         PopupMenuItem(value: 'tag', child: Text(translate('commit_new_tag'))),
         if (history != null)
@@ -567,6 +581,13 @@ class RepositoryViewState extends State<RepositoryView> {
         );
       case 'checkout':
         await _checkoutDetached(commit.id, commit.shortId);
+      case 'squash':
+        await _rebaseInteractively(
+          selected.last,
+          squash: {for (final c in selected) c.id},
+        );
+      case 'rebase':
+        await _rebaseInteractively(commit);
       case 'tag':
         await _createTag(commit);
       case 'whole':
@@ -588,6 +609,31 @@ class RepositoryViewState extends State<RepositoryView> {
     }
     await _loadRepository(showSpinner: false);
   }
+
+  Future<void> _rebaseInteractively(
+    CommitEntry oldest, {
+    Set<String> squash = const {},
+  }) async {
+    final branch = _controller.currentBranch ?? 'HEAD';
+    final outcome = await showInteractiveRebase(
+      context,
+      repo: widget.path,
+      oldest: oldest.id,
+      squash: squash,
+    );
+    if (!mounted) return;
+    if (_isStopped(outcome)) {
+      _openChanges();
+    } else if (outcome != null) {
+      _showError(translate('irebase_done').replaceAll('{branch}', branch));
+    }
+    // Also when cancelled: maybe because the branch had changed.
+    await _loadRepository(showSpinner: false);
+  }
+
+  /// Whether a rebase waits for the user in Changes.
+  static bool _isStopped(MergeOutcome? outcome) =>
+      outcome?.result == 'conflicts' || outcome?.result == 'stopped';
 
   void _openChanges() {
     setState(() => _showStashes = false);
@@ -772,6 +818,21 @@ class RepositoryViewState extends State<RepositoryView> {
   }
 
   Future<void> _abortMerge() async {
+    final merge = _mergeState;
+    // At a commit to edit, all of these are the user's own.
+    if (merge != null &&
+        merge.isEditing &&
+        _status.any(
+            (e) => e.staged != null || e.unstaged != FileChangeStatus.new_)) {
+      final confirmed = await confirmDanger(
+        context,
+        title: translate('irebase_abort_title'),
+        body: translate('irebase_abort_body')
+            .replaceAll('{branch}', merge.branch ?? 'HEAD'),
+        action: translate('rebase_abort'),
+      );
+      if (!confirmed || !mounted) return;
+    }
     final error = await MergeActions.abort(widget.path);
     if (!mounted) return;
     if (error != null) _showError(error);
@@ -926,9 +987,12 @@ class RepositoryViewState extends State<RepositoryView> {
           : await MergeActions.continueRebase(widget.path, message);
       if (!mounted) return false;
       await Future.wait([_loadStatus(), _loadRepository(showSpinner: false)]);
-      return outcome.result != 'conflicts';
+      return !_isStopped(outcome);
     } on GitFfiException catch (e) {
-      if (mounted) _showError(e.message);
+      if (!mounted) return false;
+      _showError(e.message);
+      // It may have got further before that.
+      await _loadStatus();
       return false;
     }
   }

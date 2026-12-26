@@ -53,7 +53,9 @@ class MergeState {
         branch = json['branch'] as String?,
         onto = json['onto'] as String?,
         step = json['step'] as int? ?? 0,
-        total = json['total'] as int? ?? 0;
+        total = json['total'] as int? ?? 0,
+        isInteractive = json['interactive'] as bool? ?? false,
+        isEditing = json['editing'] as bool? ?? false;
 
   final bool isSquash;
   final bool isRebase;
@@ -69,12 +71,16 @@ class MergeState {
   final String? onto;
   final int step;
   final int total;
+  final bool isInteractive;
+
+  /// An interactive rebase stopped so the last commit can be amended.
+  final bool isEditing;
   final String message;
   final List<String> conflicts;
 }
 
-/// How a merge ended: `up_to_date`, `fast_forward`, `committed` or
-/// `conflicts`.
+/// How a merge ended: `up_to_date`, `fast_forward`, `committed`,
+/// `conflicts` or, at a commit to edit, `stopped`.
 typedef MergeOutcome = ({String result, List<String> conflicts});
 
 String _missing() => 'branchi_core library not loaded';

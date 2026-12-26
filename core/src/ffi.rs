@@ -1346,6 +1346,37 @@ pub unsafe extern "C" fn branchi_skip_rebase_commit(path: *const c_char) -> *mut
     result_to_json_c_string(result)
 }
 
+/// The commits an interactive rebase from commit `oldest` on would go over,
+/// as `{"ok": RebaseRange}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `path` and `oldest` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_rebase_range(
+    path: *const c_char,
+    oldest: *const c_char,
+) -> *mut c_char {
+    let oldest = c_str_to_string(oldest);
+    json_result(path, |repo| repo.rebase_range(&oldest))
+}
+
+/// Starts an interactive rebase; `plan` is JSON `InteractiveRebase`. Once
+/// stopped, it is continued, skipped and aborted like any other rebase.
+/// Returns `{"ok": MergeOutcome}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `path` and `plan` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_interactive_rebase(
+    path: *const c_char,
+    plan: *const c_char,
+) -> *mut c_char {
+    let plan = c_str_to_string(plan);
+    json_result(path, |repo| repo.interactive_rebase(&parse_json(&plan)?))
+}
+
 unsafe fn json_result<T: Serialize>(
     path: *const c_char,
     run: impl FnOnce(&mut GitRepo) -> anyhow::Result<T>,

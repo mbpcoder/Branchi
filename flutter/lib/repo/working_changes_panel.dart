@@ -279,15 +279,23 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
 
   Set<String> get _conflicts => {...?widget.mergeState?.conflicts};
 
-  /// The merge message the form was last filled with, so it's filled once.
-  String? _filledMergeMessage;
+  /// The merge message the form was last filled with, and at which step of a
+  /// rebase, so it's filled once.
+  (int, String)? _filledMergeMessage;
 
   /// Puts the merge's message into the commit form when a merge shows up.
   void _fillMergeMessage() {
-    final message = widget.mergeState?.message;
-    if (message == null || message == _filledMergeMessage) return;
-    _filledMergeMessage = message;
-    _fillForm(message);
+    final merge = widget.mergeState;
+    final filled = _filledMergeMessage;
+    if (merge == null) {
+      _filledMergeMessage = null;
+      // Aborted. Not something the user wrote.
+      if (filled != null && _message == filled.$2.trim()) _fillForm('');
+      return;
+    }
+    if (filled == (merge.step, merge.message)) return;
+    _filledMergeMessage = (merge.step, merge.message);
+    _fillForm(merge.message);
   }
 
   @override
@@ -1358,7 +1366,7 @@ class _MergeBanner extends StatelessWidget {
     final b = context.branchi;
     final count = state.conflicts.length;
     final title = state.isRebase
-        ? translate('rebase_banner')
+        ? translate(state.isInteractive ? 'irebase_banner' : 'rebase_banner')
             .replaceAll('{branch}', state.branch ?? 'HEAD')
             .replaceAll('{onto}', state.onto ?? '?')
             .replaceAll('{step}', '${state.step}')
@@ -1384,9 +1392,13 @@ class _MergeBanner extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 1),
                 child: Icon(
-                  count == 0 ? Icons.check_circle_outline : Icons.warning_amber,
+                  state.isEditing
+                      ? Icons.pause_circle_outline
+                      : count == 0
+                      ? Icons.check_circle_outline
+                      : Icons.warning_amber,
                   size: 16,
-                  color: count == 0 ? b.add : b.mod,
+                  color: count == 0 && !state.isEditing ? b.add : b.mod,
                 ),
               ),
               const SizedBox(width: 10),
@@ -1405,7 +1417,9 @@ class _MergeBanner extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      count == 0
+                      state.isEditing
+                          ? translate('irebase_editing')
+                          : count == 0
                           ? translate('merge_all_resolved')
                           : translate('merge_conflicts_left')
                               .replaceAll('{count}', '$count'),
@@ -1416,10 +1430,10 @@ class _MergeBanner extends StatelessWidget {
               ),
             ],
           ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          Wrap(
+            alignment: WrapAlignment.end,
             children: [
-              if (state.isRebase)
+              if (state.isRebase && !state.isEditing)
                 Tooltip(
                   message: translate('rebase_skip_tip'),
                   child: TextButton(
