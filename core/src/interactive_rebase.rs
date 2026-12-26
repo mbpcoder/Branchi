@@ -690,13 +690,25 @@ impl GitRepo {
             interactive: true,
             editing: false,
         };
-        if let Ok(progress) = self.progress() {
-            if !self.continued_elsewhere(&progress)? && progress.stop != Stop::Conflict {
+        let ours = match self.progress() {
+            Ok(progress) if !self.continued_elsewhere(&progress)? => Some(progress),
+            _ => None,
+        };
+        match ours {
+            // Newer versions of git list the conflicts below the message.
+            None => {
+                if let Some(end) = state.message.find("\n# Conflicts:\n") {
+                    state.message.truncate(end);
+                    state.message.truncate(state.message.trim_end().len());
+                }
+            }
+            Some(progress) if progress.stop != Stop::Conflict => {
                 // It may have been amended in a terminal.
                 let head = self.repo.head()?.peel_to_commit()?;
                 state.message = message_of(&head).trim_end().to_string();
                 state.editing = progress.stop == Stop::Edit;
             }
+            Some(_) => {}
         }
         Ok(state)
     }
