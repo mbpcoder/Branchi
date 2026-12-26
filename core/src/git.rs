@@ -99,6 +99,41 @@ pub struct BlameHunk {
     pub summary: String,
 }
 
+/// Lines last changed by commit `id`, all zeros when uncommitted.
+#[derive(Debug, PartialEq)]
+struct BlameRange {
+    id: git2::Oid,
+    /// 1-based.
+    start_line: usize,
+    lines: usize,
+}
+
+/// Reads the output of `git blame --porcelain`. Each range starts with
+/// `<commit> <original line> <line> <number of lines>`; its other lines
+/// have no fourth number, a keyword in front, or a tab before file text.
+fn parse_blame(output: &[u8]) -> Result<Vec<BlameRange>> {
+    let mut ranges = Vec::new();
+    for line in output.split(|&byte| byte == b'\n') {
+        let Ok(line) = std::str::from_utf8(line) else {
+            continue;
+        };
+        let fields: Vec<&str> = line.split(' ').collect();
+        let [id, _, start_line, lines] = fields[..] else {
+            continue;
+        };
+        // Not a line like "summary Fix the build".
+        if id.len() < 40 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            continue;
+        }
+        ranges.push(BlameRange {
+            id: git2::Oid::from_str(id)?,
+            start_line: start_line.parse()?,
+            lines: lines.parse()?,
+        });
+    }
+    Ok(ranges)
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct BranchInfo {
     pub name: String,
@@ -1750,15 +1785,13 @@ impl GitRepo {
             return Ok(vec![uncommitted(lines)]);
         }
 
-        let mut options = git2::BlameOptions::new();
-        options.use_mailmap(true);
-        let blame = self
-            .repo
-            .blame_file(Path::new(rel_path), Some(&mut options))
-            .with_context(|| format!("failed to blame {rel_path}"))?;
-        let blame = match contents {
-            Some(text) => blame.blame_buffer(text.as_bytes())?,
-            None => blame,
+        // libgit2 can take minutes on files with a long history.
+        let ranges = match self.blame_with_git(rel_path, contents) {
+            Ok(ranges) => ranges,
+            Err(err) => {
+                log::warn!("git blame can't be used, blaming with libgit2: {err:#}");
+                self.blame_with_libgit2(rel_path, contents)?
+            }
         };
 
         // Author and summary come from the commit itself, not the hunk: after
@@ -1767,11 +1800,13 @@ impl GitRepo {
         let mailmap = self.repo.mailmap().ok();
         type CommitInfoParts = (String, String, Option<DateTime<Utc>>, String);
         let mut commits = std::collections::HashMap::<git2::Oid, CommitInfoParts>::new();
-        let mut hunks = Vec::with_capacity(blame.len());
-        for hunk in blame.iter() {
-            let id = hunk.final_commit_id();
-            let start_line = hunk.final_start_line();
-            let lines = hunk.lines_in_hunk();
+        let mut hunks = Vec::with_capacity(ranges.len());
+        for BlameRange {
+            id,
+            start_line,
+            lines,
+        } in ranges
+        {
             if id.is_zero() {
                 hunks.push(BlameHunk {
                     start_line,
@@ -1809,6 +1844,69 @@ impl GitRepo {
             });
         }
         Ok(hunks)
+    }
+
+    /// Blames with the user's `git`; fails if it isn't installed.
+    fn blame_with_git(&self, rel_path: &str, contents: Option<&str>) -> Result<Vec<BlameRange>> {
+        use std::io::{ErrorKind, Write};
+        use std::process::Stdio;
+
+        if !crate::credentials::git_is_installed() {
+            anyhow::bail!("git is not installed");
+        }
+        let workdir = self.repo.workdir().context("bare repository")?;
+        let mut command = crate::credentials::git(workdir);
+        // Don't start a program of the repository's for a mere look at it.
+        command.args(["-c", "core.fsmonitor=false"]).args([
+            "blame",
+            "--porcelain",
+            "--no-textconv",
+        ]);
+        match contents {
+            Some(_) => command.args(["--contents", "-"]).stdin(Stdio::piped()),
+            None => command.arg("HEAD").stdin(Stdio::null()),
+        };
+        let mut child = command
+            .args(["--", rel_path])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        // git reads all of it before it prints anything.
+        if let (Some(mut stdin), Some(text)) = (child.stdin.take(), contents) {
+            match stdin.write_all(text.as_bytes()) {
+                // It gave up early; its exit status and message say why.
+                Err(e) if e.kind() != ErrorKind::BrokenPipe => return Err(e.into()),
+                _ => {}
+            }
+        }
+        let output = child.wait_with_output()?;
+        if !output.status.success() {
+            anyhow::bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
+        }
+        parse_blame(&output.stdout)
+    }
+
+    fn blame_with_libgit2(
+        &self,
+        rel_path: &str,
+        contents: Option<&str>,
+    ) -> Result<Vec<BlameRange>> {
+        let mut options = git2::BlameOptions::new();
+        options.use_mailmap(true);
+        let blame = self
+            .repo
+            .blame_file(Path::new(rel_path), Some(&mut options))
+            .with_context(|| format!("failed to blame {rel_path}"))?;
+        let blame = match contents {
+            Some(text) => blame.blame_buffer(text.as_bytes())?,
+            None => blame,
+        };
+        let ranges = blame.iter().map(|hunk| BlameRange {
+            id: hunk.final_commit_id(),
+            start_line: hunk.final_start_line(),
+            lines: hunk.lines_in_hunk(),
+        });
+        Ok(ranges.collect())
     }
 
     /// A commit's author with the repository's `.mailmap` applied (so one
@@ -2333,6 +2431,39 @@ mod tests {
         assert_eq!(hunks.len(), 1);
         assert_eq!(hunks[0].lines, 2);
         assert_eq!(hunks[0].commit_id, None);
+    }
+
+    #[test]
+    fn blame_with_git_and_libgit2_agree() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        // The second line looks like the start of a range.
+        let fake = format!("{} 1 1 1", "a".repeat(40));
+        let versions = [
+            format!("one\n{fake}\nthree\n"),
+            format!("one\n{fake}\nthree\nfour\n"),
+            format!("zero\none\n{fake}\nthree\nfour\n"),
+        ];
+        fs::create_dir(dir.path().join("sub dir")).unwrap();
+        for text in &versions {
+            write_file(dir.path(), "sub dir/é.txt", text);
+            repo.stage("sub dir/é.txt").unwrap();
+            repo.commit(text, "Alice", "alice@example.com").unwrap();
+        }
+        // Unsaved in the editor, and saved but not committed.
+        let edited = format!("zero\none\nnew\n{fake}\nthree\nfour\nlast");
+        write_file(dir.path(), "sub dir/é.txt", "something else\n");
+
+        for contents in [None, Some(edited.as_str())] {
+            let with_git = repo.blame_with_git("sub dir/é.txt", contents).unwrap();
+            let with_libgit2 = repo.blame_with_libgit2("sub dir/é.txt", contents).unwrap();
+            assert_eq!(with_git, with_libgit2);
+            let lines: usize = with_git.iter().map(|range| range.lines).sum();
+            assert_eq!(lines, if contents.is_some() { 7 } else { 5 });
+        }
+        // Then `blame` turns to libgit2.
+        assert!(repo.blame_with_git("missing.txt", None).is_err());
+        assert!(repo.blame_with_git("missing.txt", Some("x")).is_err());
     }
 
     #[test]
