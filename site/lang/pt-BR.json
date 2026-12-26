@@ -17,6 +17,10 @@
   "list": [
     "Histórico pesquisável com gráfico de commits",
     "Merge, rebase, cherry-pick, amend e revert",
+    "Rebase interativo: combine, reordene, edite ou descarte commits",
+    "Comparação de imagens: lado a lado, deslizando ou sobrepostas",
+    "Push forçado com lease, que nunca sobrescreve commits que você ainda não buscou",
+    "Renomear branches e fazer checkout de qualquer commit ou tag",
     "Stashes, tags, submódulos e hooks do Git",
     "Pull apenas fast-forward, que nunca sobrescreve alterações sem commit",
     "Pull automático e programado da branch atual",

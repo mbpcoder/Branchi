@@ -17,6 +17,10 @@
   "list": [
     "Searchable history with a commit graph",
     "Merge, rebase, cherry-pick, amend and revert",
+    "Interactive rebase: squash, reorder, edit or drop commits",
+    "Image diffs: side by side, swipe or onion skin",
+    "Force push with a lease, so commits you haven't fetched are never overwritten",
+    "Rename branches and check out any commit or tag",
     "Stashes, tags, submodules and git hooks",
     "Fast-forward-only pull that never overwrites uncommitted changes",
     "Scheduled auto-pull of the current branch",
