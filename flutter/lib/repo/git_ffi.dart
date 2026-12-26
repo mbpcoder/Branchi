@@ -192,11 +192,13 @@ typedef _UpdateBranchNative = Pointer<Utf8> Function(
   Pointer<Utf8> path,
   Pointer<Utf8> name,
   Bool isRemote,
+  Bool background,
 );
 typedef _UpdateBranchDart = Pointer<Utf8> Function(
   Pointer<Utf8> path,
   Pointer<Utf8> name,
   bool isRemote,
+  bool background,
 );
 
 typedef _StatusNative = Pointer<Utf8> Function(Pointer<Utf8> path);
@@ -306,6 +308,8 @@ typedef _RemoveRemoteDart = Pointer<Utf8> Function(
   Pointer<Utf8> path,
   Pointer<Utf8> name,
 );
+
+typedef _SshPromptNative = Void Function(Uint64 id, Pointer<Utf8> prompt);
 
 typedef _GlobalConfigGetNative = Pointer<Utf8> Function();
 typedef _GlobalConfigGetDart = Pointer<Utf8> Function();
@@ -499,10 +503,42 @@ class GitFfi {
         _globalProxySet =
             lib.lookupFunction<_Str1, _Str1>('branchi_global_proxy_set'),
         _repoProxyGet =
-            lib.lookupFunction<_Str1, _Str1>('branchi_repo_proxy_get'),
+            lib.lookupFunction<_Str2, _Str2>('branchi_repo_proxy_get'),
         _repoProxySet =
-            lib.lookupFunction<_Str3, _Str3>('branchi_repo_proxy_set'),
+            lib.lookupFunction<_Str4, _Str4>('branchi_repo_proxy_set'),
         _blame = lib.lookupFunction<_BlameNative, _BlameDart>('branchi_blame'),
+        _gcmStatus = lib.lookupFunction<_GlobalConfigGetNative,
+            _GlobalConfigGetDart>('branchi_gcm_status'),
+        _credentialHosts = lib.lookupFunction<_GlobalConfigGetNative,
+            _GlobalConfigGetDart>('branchi_credential_hosts'),
+        _credentialHostSet =
+            lib.lookupFunction<_Str2, _Str2>('branchi_credential_host_set'),
+        _credentialHostRemove =
+            lib.lookupFunction<_Str1, _Str1>('branchi_credential_host_remove'),
+        _signIn = lib.lookupFunction<_Str2, _Str2>('branchi_sign_in'),
+        _signOut = lib.lookupFunction<_Str2, _Str2>('branchi_sign_out'),
+        _repoAccounts =
+            lib.lookupFunction<_Str1, _Str1>('branchi_repo_accounts'),
+        _repoAccountSet =
+            lib.lookupFunction<_Str3, _Str3>('branchi_repo_account_set'),
+        _setSshPromptHandler = lib.lookupFunction<
+            Void Function(Pointer<NativeFunction<_SshPromptNative>>),
+            void Function(Pointer<NativeFunction<_SshPromptNative>>)>(
+          'branchi_set_ssh_prompt_handler',
+        ),
+        _sshAnswer = lib.lookupFunction<Void Function(Uint64, Pointer<Utf8>),
+            void Function(int, Pointer<Utf8>)>('branchi_ssh_answer'),
+        _sshKeys = lib.lookupFunction<_GlobalConfigGetNative,
+            _GlobalConfigGetDart>('branchi_ssh_keys'),
+        _sshCreateKey =
+            lib.lookupFunction<_Str4, _Str4>('branchi_ssh_create_key'),
+        _sshHostKeys = lib.lookupFunction<_GlobalConfigGetNative,
+            _GlobalConfigGetDart>('branchi_ssh_host_keys'),
+        _sshSetHostKey =
+            lib.lookupFunction<_Str2, _Str2>('branchi_ssh_set_host_key'),
+        _repoSshKey = lib.lookupFunction<_Str1, _Str1>('branchi_repo_ssh_key'),
+        _repoSshKeySet =
+            lib.lookupFunction<_Str2, _Str2>('branchi_repo_ssh_key_set'),
         _mergePreview = lib.lookupFunction<_Str2, _Str2>(
           'branchi_merge_preview',
         ),
@@ -524,6 +560,10 @@ class GitFfi {
         _skipRebase = lib.lookupFunction<_Str1, _Str1>(
           'branchi_skip_rebase_commit',
         ),
+        _fileHistory =
+            lib.lookupFunction<_Str2, _Str2>('branchi_file_history'),
+        _fileCommitDiff =
+            lib.lookupFunction<_Str4, _Str4>('branchi_file_commit_diff'),
         _logPage = lib.lookupFunction<_Str2, _Str2>('branchi_log_page'),
         _lastCommit = lib.lookupFunction<_Str1, _Str1>('branchi_last_commit'),
         _amend = lib.lookupFunction<_Str2, _Str2>('branchi_amend'),
@@ -630,13 +670,32 @@ class GitFfi {
   final _Str2 _ignored;
   final _GlobalConfigGetDart _globalProxyGet;
   final _Str1 _globalProxySet;
-  final _Str1 _repoProxyGet;
-  final _Str3 _repoProxySet;
+  final _Str2 _repoProxyGet;
+  final _Str4 _repoProxySet;
+  final _GlobalConfigGetDart _gcmStatus;
+  final _GlobalConfigGetDart _credentialHosts;
+  final _Str2 _credentialHostSet;
+  final _Str1 _credentialHostRemove;
+  final _Str2 _signIn;
+  final _Str2 _signOut;
+  final _Str1 _repoAccounts;
+  final _Str3 _repoAccountSet;
+  final void Function(Pointer<NativeFunction<_SshPromptNative>>)
+      _setSshPromptHandler;
+  final void Function(int, Pointer<Utf8>) _sshAnswer;
+  final _GlobalConfigGetDart _sshKeys;
+  final _Str4 _sshCreateKey;
+  final _GlobalConfigGetDart _sshHostKeys;
+  final _Str2 _sshSetHostKey;
+  final _Str1 _repoSshKey;
+  final _Str2 _repoSshKeySet;
   final _MoveToTrashDart _moveToTrash;
   final _FindFilesDart _findFiles;
   final _SearchContentDart _searchContent;
   final _BlameDart _blame;
   final _SetPruneOnFetchDart _setPruneOnFetch;
+  final _Str2 _fileHistory;
+  final _Str4 _fileCommitDiff;
   final _Str2 _logPage;
   final _Str1 _lastCommit;
   final _Str2 _amend;
@@ -993,11 +1052,18 @@ class GitFfi {
   /// Updates branch [name]: fetches its remote, and if it's a local branch,
   /// fast-forwards it to the fetched upstream. Returns null on success, or
   /// an error message on failure.
-  String? updateBranch(String path, String name, {required bool isRemote}) {
+  String? updateBranch(
+    String path,
+    String name, {
+    required bool isRemote,
+    bool background = false,
+  }) {
     final pathPtr = path.toNativeUtf8();
     final namePtr = name.toNativeUtf8();
     try {
-      return _consumeError(_updateBranch(pathPtr, namePtr, isRemote));
+      return _consumeError(
+        _updateBranch(pathPtr, namePtr, isRemote, background),
+      );
     } finally {
       malloc.free(pathPtr);
       malloc.free(namePtr);
@@ -1230,6 +1296,25 @@ class GitFfi {
   Map<String, dynamic> logPage(String path, String options) =>
       _withStrings([path, options], (p) => _consumeJsonMap(_logPage(p[0], p[1])));
 
+  /// Commits that changed one file, as raw decoded JSON (`commits`, `next`).
+  Map<String, dynamic> fileHistory(String path, String options) => _withStrings(
+        [path, options],
+        (p) => _consumeJsonMap(_fileHistory(p[0], p[1])),
+      );
+
+  /// What [commitId] changed in [file], as raw decoded JSON list entries.
+  /// [oldFile] is its path before the commit, or empty if that's the same.
+  List<dynamic> fileCommitDiff(
+    String path,
+    String commitId,
+    String file,
+    String oldFile,
+  ) =>
+      _withStrings(
+        [path, commitId, file, oldFile],
+        (p) => _consumeJsonList(_fileCommitDiff(p[0], p[1], p[2], p[3])),
+      );
+
   /// The checked-out commit; null before the first one.
   Map<String, dynamic>? lastCommit(String path) => _withStrings(
         [path],
@@ -1412,6 +1497,112 @@ class GitFfi {
     }
   }
 
+  /// Whether Git Credential Manager is installed, as a raw decoded JSON map.
+  Map<String, dynamic> gcmStatus() => _consumeJsonMap(_gcmStatus());
+
+  /// The hosts whose sign-in is set up in git's global config, as raw
+  /// decoded JSON. Throws a [GitFfiException] on failure.
+  List<dynamic> credentialHosts() => _consumeJsonList(_credentialHosts());
+
+  /// Saves [settings] in git's global config in place of the ones of the
+  /// host [replaces], if not empty. Returns null on success, or an error
+  /// message on failure.
+  String? credentialHostSet(Map<String, dynamic> settings, String replaces) =>
+      _withStrings(
+        [jsonEncode(settings), replaces],
+        (p) => _consumeError(_credentialHostSet(p[0], p[1])),
+      );
+
+  /// Removes the settings of [host] from git's global config. Returns null
+  /// on success, or an error message on failure.
+  String? credentialHostRemove(String host) => _withStrings(
+        [host],
+        (p) => _consumeError(_credentialHostRemove(p[0])),
+      );
+
+  /// Signs in to [host], waiting for the user; a non-empty [path] signs in
+  /// to the account of that repository. Returns the user name, or throws a
+  /// [GitFfiException].
+  String signIn(String host, String path) => _withStrings(
+        [host, path],
+        (p) => _consumeJsonString(_signIn(p[0], p[1])),
+      );
+
+  /// Removes the stored logins for [host]; [path] is as for [signIn].
+  /// Returns null on success, or an error message on failure.
+  String? signOut(String host, String path) =>
+      _withStrings([host, path], (p) => _consumeError(_signOut(p[0], p[1])));
+
+  /// The accounts a repository uses, as raw decoded JSON. Throws a
+  /// [GitFfiException] on failure.
+  List<dynamic> repoAccounts(String path) =>
+      _withStrings([path], (p) => _consumeJsonList(_repoAccounts(p[0])));
+
+  /// Changes the account a repository uses on [host]; an empty [account]
+  /// goes back to the default. Returns null on success, or an error message
+  /// on failure.
+  String? repoAccountSet(String path, String host, String account) =>
+      _withStrings(
+        [path, host, account],
+        (p) => _consumeError(_repoAccountSet(p[0], p[1], p[2])),
+      );
+
+  /// Has [show] called with each question of ssh, as raw decoded JSON.
+  /// [sshAnswer] must follow for its id. Call once, on the main isolate.
+  void onSshPrompt(void Function(int id, Map<String, dynamic> prompt) show) {
+    final callable = NativeCallable<_SshPromptNative>.listener(
+      (int id, Pointer<Utf8> prompt) => show(id, _consumeJsonMap(prompt)),
+    );
+    // Never closed: ssh may ask as long as the app runs.
+    _setSshPromptHandler(callable.nativeFunction);
+  }
+
+  /// Answers the question [id] of ssh; null cancels the connection.
+  void sshAnswer(int id, String? answer) {
+    if (answer == null) return _sshAnswer(id, nullptr);
+    _withStrings([answer], (p) => _sshAnswer(id, p[0]));
+  }
+
+  /// The key pairs in `~/.ssh`, as raw decoded JSON. Throws a
+  /// [GitFfiException] on failure.
+  List<dynamic> sshKeys() => _consumeJsonList(_sshKeys());
+
+  /// Creates a key pair in `~/.ssh`. Throws a [GitFfiException] on failure.
+  void sshCreateKey(
+    String name,
+    String kind,
+    String comment,
+    String passphrase,
+  ) =>
+      _withStrings(
+        [name, kind, comment, passphrase],
+        (p) => _consumeJsonMap(_sshCreateKey(p[0], p[1], p[2], p[3])),
+      );
+
+  /// The hosts with a key of their own, as raw decoded JSON. Throws a
+  /// [GitFfiException] on failure.
+  List<dynamic> sshHostKeys() => _consumeJsonList(_sshHostKeys());
+
+  /// Has [host] use the key file [key]; an empty one removes its key.
+  /// Returns null on success, or an error message on failure.
+  String? sshSetHostKey(String host, String key) => _withStrings(
+        [host, key],
+        (p) => _consumeError(_sshSetHostKey(p[0], p[1])),
+      );
+
+  /// The key the repository at [path] uses, as raw decoded JSON. Throws a
+  /// [GitFfiException] on failure.
+  Map<String, dynamic> repoSshKey(String path) =>
+      _withStrings([path], (p) => _consumeJsonMap(_repoSshKey(p[0])));
+
+  /// Has the repository at [path] use the key file [key]; an empty one goes
+  /// back to the default. Returns null on success, or an error message on
+  /// failure.
+  String? repoSshKeySet(String path, String key) => _withStrings(
+        [path, key],
+        (p) => _consumeError(_repoSshKeySet(p[0], p[1])),
+      );
+
   /// The proxy from git's global config, as a raw decoded JSON map (`url`
   /// is null when there is none). Throws a [GitFfiException] on failure.
   Map<String, dynamic> globalProxyGet() => _consumeJsonMap(_globalProxyGet());
@@ -1421,16 +1612,19 @@ class GitFfi {
   String? globalProxySet(String url) =>
       _withStrings([url], (p) => _consumeError(_globalProxySet(p[0])));
 
-  /// The repository's own proxy setting, as a raw decoded JSON map
+  /// The repository's own proxy setting, or the one of [remote] if not empty, as a raw decoded JSON map
   /// (`mode`/`url`). Throws a [GitFfiException] on failure.
-  Map<String, dynamic> repoProxyGet(String path) =>
-      _withStrings([path], (p) => _consumeJsonMap(_repoProxyGet(p[0])));
+  Map<String, dynamic> repoProxyGet(String path, String remote) => _withStrings(
+        [path, remote],
+        (p) => _consumeJsonMap(_repoProxyGet(p[0], p[1])),
+      );
 
-  /// Changes the repository's own proxy setting. Returns null on success,
+  /// Changes the setting that [repoProxyGet] returns. Returns null on success,
   /// or an error message on failure.
-  String? repoProxySet(String path, String mode, String url) => _withStrings(
-        [path, mode, url],
-        (p) => _consumeError(_repoProxySet(p[0], p[1], p[2])),
+  String? repoProxySet(String path, String remote, String mode, String url) =>
+      _withStrings(
+        [path, remote, mode, url],
+        (p) => _consumeError(_repoProxySet(p[0], p[1], p[2], p[3])),
       );
 
   /// The exception for an `{"error": ..., "hook": ...}` response.

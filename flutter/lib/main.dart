@@ -8,16 +8,19 @@ import 'app.dart';
 import 'l10n/app_calendar.dart';
 import 'l10n/app_locale.dart';
 import 'logs/file_logger.dart';
+import 'repo/ssh_prompt.dart';
 import 'settings/shell_preferences.dart';
 import 'settings/watcher_preferences.dart';
 import 'theme/app_theme.dart';
 import 'update/update_service.dart';
+import 'zoom/interface_zoom.dart';
+import 'zoom/zoom_binding.dart';
 
 export 'app.dart';
 
 Future<void> main() async {
   runZonedGuarded(() async {
-    WidgetsFlutterBinding.ensureInitialized();
+    BranchiBinding.ensureInitialized();
     await FileLogger.init();
 
     FlutterError.onError = (details) {
@@ -41,10 +44,12 @@ Future<void> main() async {
     await AppLocale.load();
     await AppCalendarSettings.load();
     await AppTheme.load();
+    await InterfaceZoom.load();
     await ShellPreferences.load();
     await UpdateService.load();
     // Applies "remove deleted remote branches" to the core before any fetch.
     await WatcherPreferences.ensureLoaded();
+    showSshPrompts(navigatorKey);
     runApp(const BranchiApp());
     unawaited(UpdateService.checkOnStartup());
   }, (error, stack) {

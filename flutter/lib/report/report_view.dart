@@ -1335,6 +1335,7 @@ class _AuthorMenu extends StatelessWidget {
         : (selectedName ?? selected!);
     return PopupMenuButton<String>(
       tooltip: translate('report_author'),
+      popUpAnimationStyle: AnimationStyle.noAnimation,
       onSelected: (key) => onSelected(key.isEmpty ? null : key),
       itemBuilder: (context) => [
         PopupMenuItem(value: '', child: Text(translate('report_all_authors'))),

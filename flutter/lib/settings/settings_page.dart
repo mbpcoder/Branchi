@@ -10,12 +10,16 @@ import '../theme/app_theme.dart';
 import '../widgets/form_row.dart';
 import 'branch_watcher_section.dart';
 import 'open_repo_lookup.dart';
+import 'credentials_section.dart';
 import 'proxy_section.dart';
 import '../shortcuts/app_shortcuts.dart';
 import 'settings_route.dart';
 import 'settings_widgets.dart';
+import 'ssh_section.dart';
 import 'shell_preferences.dart';
 import '../update/update_settings_section.dart';
+import '../zoom/interface_zoom.dart';
+import '../zoom/zoom_control.dart';
 
 /// The sections listed in the settings page's left navigation, with the
 /// ids accepted by [SettingsPage.initialSection].
@@ -45,8 +49,8 @@ enum SettingsSection {
 /// header with a back chevron, a 220px section list and the selected
 /// section's content (max 720px wide).
 ///
-/// Sections: appearance (theme, accent, language), git (global
-/// user.name/user.email, proxy, and the branch watcher: auto-pull for the
+/// Sections: appearance (theme, accent, zoom, language), git (global
+/// user.name/user.email, sign-in, proxy, and the branch watcher: auto-pull for the
 /// open repository + watcher preferences), terminal (shells) and logs.
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, this.initialSection});
@@ -221,9 +225,11 @@ class _SettingsPageState extends State<SettingsPage> {
                     Expanded(
                       child: SingleChildScrollView(
                         key: PageStorageKey(_section),
-                        padding: const EdgeInsets.symmetric(
+                        // Less at the sides in a small or zoomed window.
+                        padding: EdgeInsets.symmetric(
                           vertical: 40,
-                          horizontal: 64,
+                          horizontal:
+                              MediaQuery.sizeOf(context).width < 800 ? 24 : 64,
                         ),
                         child: Align(
                           alignment: AlignmentDirectional.topStart,
@@ -312,6 +318,10 @@ class _SettingsPageState extends State<SettingsPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _gitIdentity(),
+        divider,
+        const CredentialsSection(),
+        divider,
+        const SshSection(),
         divider,
         const ProxySection(),
         divider,
@@ -589,6 +599,26 @@ class _AppearanceSection extends StatelessWidget {
         const SizedBox(height: 40),
         HairlineList(
           children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Row(
+                children: [
+                  Expanded(child: Text(translate('interface_zoom'))),
+                  ValueListenableBuilder<int>(
+                    valueListenable: InterfaceZoom.percent,
+                    builder: (context, percent, _) => percent ==
+                            InterfaceZoom.defaultLevel
+                        ? const SizedBox.shrink()
+                        : TextButton(
+                            onPressed: InterfaceZoom.reset,
+                            child: Text(translate('zoom_reset_button')),
+                          ),
+                  ),
+                  const SizedBox(width: 4),
+                  const ZoomControl(),
+                ],
+              ),
+            ),
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Row(
@@ -905,6 +935,7 @@ class _ShortcutsSection extends StatelessWidget {
           (translate('history'), AppShortcut.history),
           (translate('changes'), AppShortcut.changes),
           (translate('files'), AppShortcut.files),
+          (translate('todo'), AppShortcut.todo),
           (translate('report'), AppShortcut.report),
         ]),
         const SizedBox(height: 32),
@@ -912,6 +943,12 @@ class _ShortcutsSection extends StatelessWidget {
           (translate('shortcut_next_tab'), AppShortcut.nextTab),
           (translate('shortcut_previous_tab'), AppShortcut.previousTab),
           (translate('shortcut_go_to_tab'), AppShortcut.goToTab),
+        ]),
+        const SizedBox(height: 32),
+        group('interface_zoom', [
+          (translate('zoom_in'), AppShortcut.zoomIn),
+          (translate('zoom_out'), AppShortcut.zoomOut),
+          (translate('zoom_reset'), AppShortcut.zoomReset),
         ]),
       ],
     );

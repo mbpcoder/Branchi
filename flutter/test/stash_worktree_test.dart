@@ -238,6 +238,7 @@ void main() {
     await pump(tester, const SettingsPage(initialSection: 'git'));
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('Git identity'), findsOneWidget);
+    expect(find.text('Sign-in'), findsOneWidget);
     expect(find.text('Git proxy'), findsOneWidget);
     expect(find.text('Branch watcher'), findsOneWidget);
   });

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:branchi/repo/git_actions.dart';
 import 'package:branchi/repo/models.dart';
 import 'package:branchi/repo/remotes_dialog.dart';
+import 'package:branchi/repo/repo_proxy_form.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -64,5 +65,58 @@ void main() {
     await tester.tap(find.text('Save'));
     await settle(tester);
     expect((await proxy()).mode, RepoProxyMode.none);
+  });
+
+  testWidgets('one remote gets a proxy of its own', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('branchi_proxy');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    git(List<String> args) => Process.runSync('git', ['-C', dir.path, ...args]);
+    git(['init']);
+    git(['remote', 'add', 'origin', 'https://git.example/a.git']);
+    git(['remote', 'add', 'old', 'https://old.example/a.git']);
+    git(['remote', 'add', 'ssh', 'git@git.example:a.git']);
+    config(String key) =>
+        (git(['config', '--local', key]).stdout as String).trim();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showRemotesDialog(context, dir.path),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await settle(tester);
+    await settle(tester);
+    final form = find.byType(RepoProxyForm);
+    inForm(Finder finder) => find.descendant(of: form, matching: finder);
+
+    await tester.ensureVisible(inForm(find.text('Save')));
+    await tester.tap(inForm(find.text('All remotes')));
+    await tester.pumpAndSettle();
+    // The dialog lists it, the menu doesn't.
+    expect(find.text('ssh'), findsOneWidget);
+    await tester.tap(find.text('old').last);
+    await tester.pumpAndSettle();
+    await tester.tap(inForm(find.text('Custom')));
+    await tester.pump();
+    await tester.enterText(
+      inForm(find.byType(TextField)),
+      'socks5://127.0.0.1:1080',
+    );
+    await tester.pump();
+    await tester.ensureVisible(inForm(find.text('Save')));
+    await tester.tap(inForm(find.text('Save')));
+    await settle(tester);
+
+    expect(config('remote.old.proxy'), 'socks5://127.0.0.1:1080');
+    expect(config('http.proxy'), isEmpty);
+    expect(
+      inForm(find.text('old · socks5://127.0.0.1:1080')),
+      findsOneWidget,
+    );
   });
 }

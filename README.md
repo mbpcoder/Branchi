@@ -96,7 +96,13 @@ That is what Branchi is being built for.
 - Git hooks: add, edit and turn them off; Branchi runs them when you commit,
   merge and push
 - Fetch, pull (fast-forward) and push, publish new branches, plus remote management
-- HTTP, HTTPS or SOCKS5 proxy (e.g. `ssh -D`) for git, for all repositories or per repository
+- Browser login for GitHub and GitLab, self-hosted servers included, through
+  [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager);
+  each repository can use its own account
+- SSH through your own `ssh`, so `~/.ssh/config` and hardware keys work: create
+  keys, choose one per host or repository, enter a passphrase once per session
+- HTTP, HTTPS or SOCKS5 proxy (e.g. `ssh -D`) for git, for all repositories, one repository
+  or a single remote
 - Auto-pull branch watcher that keeps the current branch up to date
 - Tabs for several repositories, restored on the next launch
 - Update all repositories in a folder at once, safely
@@ -107,6 +113,7 @@ That is what Branchi is being built for.
 - Activity log of every git action, grouped by day
 - Keyboard shortcuts for sections, panels and tabs, listed in Settings
 - Light and dark themes and accent colors
+- Interface zoom from 75 % to 200 %
 - Eight interface languages, including Persian, Arabic, Chinese and Spanish
 - No separate Git install needed for everyday work — the git engine is built in
 
@@ -199,6 +206,17 @@ in one step. Right-click a file or folder to discard its changes, or use
 **Stage hunk** in its diff, or click line numbers (Shift+click for a range).
 The **Files** view is a file tree with a built-in code editor.
 
+**Show history** lists the commits that changed one file in History, also from
+before it was renamed, with what each one changed in it. It's in the right-click menu
+of a file in Files and Changes, in the editor's footer, and next to each file
+of a commit.
+
+### TODO
+The **TODO** section lists the `TODO`, `FIXME`, `HACK` and `XXX` comments in
+the repository's files, also `@todo` as in PHPDoc. Show one kind, or filter by
+text, file or the name in `TODO(name)`; a click opens the line in the editor.
+Files that git ignores are left out.
+
 ### Stashes
 **Stash…** in the Changes view puts your changes aside, all of them or only
 the ticked files, with or without new files. Switch from **Files** to
@@ -289,17 +307,22 @@ opened in the repository folder. Choose which shell to use in Settings.
 ### Activity and keyboard shortcuts
 The **Activity** panel lists every git action Branchi ran, grouped by day,
 with what it changed and why anything failed. Keyboard shortcuts (on macOS,
-⌘ instead of Ctrl for the sections and ⌥ for Alt):
+⌘ instead of Ctrl for the sections and zoom, and ⌥ for Alt):
 
 | Action | Keys |
 | --- | --- |
-| History / Changes / Files / Report | Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4 |
+| History / Changes / Files / TODO / Report | Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4 / Ctrl+5 |
 | Show or hide the terminal | Alt+F12 |
 | Show or hide activity | Alt+F9 |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Go to tab 1–9 | Alt+1 … Alt+9 |
+| Zoom in / zoom out / reset zoom | Ctrl++ / Ctrl+- / Ctrl+0 |
 
 The list is also in **Settings → Keyboard shortcuts**.
+
+**Interface zoom** makes everything larger or smaller, from 75 % to 200 %, with
+those keys, in the bottom bar (click the percentage to reset it) or in Settings →
+Appearance.
 
 ### Languages, RTL and calendars
 English, Persian, Arabic, Simplified Chinese, Brazilian Portuguese, Spanish,

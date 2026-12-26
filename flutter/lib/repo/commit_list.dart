@@ -27,7 +27,15 @@ class CommitList extends StatefulWidget {
     this.onLoadMore,
     this.tags = const {},
     this.onMenu,
+    this.showGraph = true,
+    this.emptyText,
   });
+
+  /// Said when there are no commits, in place of the usual text.
+  final String? emptyText;
+
+  /// Whether branches are drawn; needs all commits, without gaps.
+  final bool showGraph;
 
   /// What is loaded so far; [onLoadMore] is called at its end while there
   /// is more history ([hasMore]).
@@ -36,7 +44,7 @@ class CommitList extends StatefulWidget {
   final VoidCallback? onLoadMore;
 
   /// The search [commits] are the result of. A new one is reported to
-  /// [onSearch] once typing pauses.
+  /// [onSearch] once typing pauses. Without that, there is no search.
   final String search;
   final ValueChanged<String>? onSearch;
 
@@ -68,7 +76,7 @@ class _CommitListState extends State<CommitList> {
   CommitGraph? _graph;
 
   void _layOutGraph() => _graph =
-      widget.search.isEmpty ? CommitGraph.of(widget.commits) : null;
+      widget.showGraph && widget.search.isEmpty ? CommitGraph.of(widget.commits) : null;
 
   void _onSearchChanged(String text) {
     // Shows or hides the clear button.
@@ -202,7 +210,7 @@ class _CommitListState extends State<CommitList> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
+        if (widget.onSearch != null) Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           child: _SearchField(
             controller: _searchController,
@@ -217,9 +225,10 @@ class _CommitListState extends State<CommitList> {
                   child: widget.isLoading
                       ? _spinner(b)
                       : Text(
-                          translate(widget.search.isEmpty
-                              ? 'history_empty'
-                              : 'history_no_matches'),
+                          widget.emptyText ??
+                              translate(widget.search.isEmpty
+                                  ? 'history_empty'
+                                  : 'history_no_matches'),
                           style: TextStyle(color: b.muted),
                         ),
                 )

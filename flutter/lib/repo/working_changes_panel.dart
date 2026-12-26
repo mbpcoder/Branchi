@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../l10n/app_locale.dart';
 import '../theme/app_theme.dart';
+import '../widgets/context_menu.dart';
 import 'changes/commit_selection.dart';
 import 'changes/unified_diff_view.dart';
 import 'commit_actions.dart';
@@ -85,6 +87,7 @@ class WorkingChangesDetail extends StatefulWidget {
     required this.onCommit,
     required this.onCommitAndPush,
     required this.onOpenFile,
+    this.onShowHistory,
     required this.onRefresh,
     this.branchName,
     required this.selection,
@@ -161,6 +164,7 @@ class WorkingChangesDetail extends StatefulWidget {
   final List<String> ignored;
   final Future<List<String>> Function(String folder) loadIgnoredFolder;
   final ValueChanged<StatusEntry> onOpenFile;
+  final ValueChanged<StatusEntry>? onShowHistory;
   final VoidCallback onRefresh;
 
   /// The checked-out branch, shown on the commit button ("Commit to main").
@@ -588,14 +592,9 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
     Offset position,
     List<PopupMenuEntry<String>> items,
   ) {
-    final overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    return showMenu<String>(
-      context: context,
-      position: RelativeRect.fromRect(
-        position & const Size(1, 1),
-        Offset.zero & overlay.size,
-      ),
+    return showContextMenu<String>(
+      context,
+      position,
       items: items,
     );
   }
@@ -631,6 +630,13 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
       [
         PopupMenuItem(
             value: 'open', child: Text(translate('changes_open_in_editor'))),
+        // A new file has none.
+        if (widget.onShowHistory != null &&
+            section != _Section.ignored &&
+            entry.staged != FileChangeStatus.new_ &&
+            entry.unstaged != FileChangeStatus.new_)
+          PopupMenuItem(
+              value: 'history', child: Text(translate('history_show'))),
         if (staged)
           PopupMenuItem(
               value: 'unstage', child: Text(translate('changes_unstage_file')))
@@ -653,6 +659,8 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
     switch (action) {
       case 'open':
         widget.onOpenFile(entry);
+      case 'history':
+        widget.onShowHistory!(entry);
       case 'stage':
         await widget.onStage(entry);
       case 'unstage':
@@ -679,14 +687,24 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
               decoration: BoxDecoration(
                 border: BorderDirectional(end: b.hairline),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  ?widget.header,
-                  _buildToolbar(context),
-                  Expanded(child: _buildFileList(context)),
-                  _buildCommitForm(context),
-                ],
+              child: LayoutBuilder(
+                builder: (context, constraints) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ?widget.header,
+                    _buildToolbar(context),
+                    Expanded(child: _buildFileList(context)),
+                    // Scrolls when low, leaving room for the rows above.
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: math.max(0, constraints.maxHeight - 160),
+                      ),
+                      child: SingleChildScrollView(
+                        child: _buildCommitForm(context),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
             Expanded(child: _buildDetail(context)),
@@ -724,17 +742,19 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
         widget.mergeState == null &&
         !widget.showIgnored) {
       return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(translate('changes_no_changes'),
-                style: TextStyle(color: b.muted)),
-            const SizedBox(height: 8),
-            _TextAction(
-              label: translate('changes_refresh'),
-              onTap: widget.onRefresh,
-            ),
-          ],
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(translate('changes_no_changes'),
+                  style: TextStyle(color: b.muted)),
+              const SizedBox(height: 8),
+              _TextAction(
+                label: translate('changes_refresh'),
+                onTap: widget.onRefresh,
+              ),
+            ],
+          ),
         ),
       );
     }

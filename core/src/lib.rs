@@ -6,8 +6,10 @@
 //! splits its `libs/` core from its `flutter/` UI.
 
 pub mod content_search;
+pub mod credentials;
 pub mod db;
 pub mod ffi;
+pub mod file_history;
 pub mod file_search;
 pub mod fs_ops;
 pub mod git;
@@ -18,6 +20,7 @@ pub mod logging;
 pub mod merge;
 pub mod rewrite;
 mod socks;
+pub mod ssh;
 pub mod stash;
 pub mod submodules;
 pub mod tags;

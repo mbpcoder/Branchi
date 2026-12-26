@@ -5,10 +5,12 @@ import '../settings/settings_widgets.dart';
 import '../theme/app_theme.dart';
 import 'git_actions.dart';
 import 'models.dart';
+import 'repo_accounts_form.dart';
 import 'repo_proxy_form.dart';
+import 'repo_ssh_form.dart';
 
 /// The repository's git config: its remotes, with actions to add, edit
-/// (change URL) and remove them, and its proxy. Opened from the gear icon in
+/// (change URL) and remove them, its accounts and its proxy. Opened from the gear icon in
 /// the repository toolbar and from the branches sidebar's menu.
 ///
 /// [onChanged] runs after each change to the remotes.
@@ -203,8 +205,32 @@ class _RemotesDialogState extends State<_RemotesDialog> {
                 ),
                 child: _remoteList(b, remotes),
               ),
+              if (remotes != null) ...[
+                RepoAccountsForm(
+                  // Starts over when the remotes change.
+                  key: ValueKey(remotes.map((r) => r.url).join('\n')),
+                  repoPath: widget.repoPath,
+                ),
+                RepoSshForm(
+                  key: ValueKey(('ssh', remotes.map((r) => r.url).join('\n'))),
+                  repoPath: widget.repoPath,
+                ),
+              ],
               const SizedBox(height: 24),
-              RepoProxyForm(repoPath: widget.repoPath),
+              if (remotes != null)
+                RepoProxyForm(
+                  key: ValueKey((
+                    'proxy',
+                    remotes.map((r) => '${r.name} ${r.url}').join('\n'),
+                  )),
+                  repoPath: widget.repoPath,
+                  remotes: [
+                    // Others don't use a proxy.
+                    for (final remote in remotes)
+                      if (remote.url.toLowerCase().startsWith('http'))
+                        remote.name,
+                  ],
+                ),
             ],
           ),
         ),

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/app_locale.dart';
 import '../theme/app_theme.dart';
 import 'commit_list.dart' show formatCommitDate;
 import 'models.dart';
@@ -11,6 +12,9 @@ import 'path_tree.dart';
 /// Changed-file rows shown before the file list scrolls.
 const int _maxVisibleFileRows = 6;
 const double _fileRowHeight = 34;
+
+/// Enough for the header, a few files and some lines of the diff.
+const double _minHeight = 320;
 
 /// Right-hand pane: metadata for the selected commit(s) plus a per-file
 /// diff viewer, or a loading/empty/error state. With several commits
@@ -26,9 +30,14 @@ class CommitDetail extends StatelessWidget {
     required this.filesAsTree,
     required this.onSelectFile,
     required this.onOpenFile,
-    required this.onFilesAsTreeChanged,
+    this.onFilesAsTreeChanged,
+    this.onShowHistory,
     this.header,
+    this.subheader,
   });
+
+  /// Between the header and the changed files.
+  final Widget? subheader;
 
   /// Shown instead of the commits' own header, e.g. for a stash.
   final Widget? header;
@@ -46,7 +55,12 @@ class CommitDetail extends StatelessWidget {
   final bool filesAsTree;
   final ValueChanged<String> onSelectFile;
   final ValueChanged<String> onOpenFile;
-  final ValueChanged<bool> onFilesAsTreeChanged;
+
+  /// Null hides the switch.
+  final ValueChanged<bool>? onFilesAsTreeChanged;
+
+  /// Shows the history of one file; null hides the button.
+  final ValueChanged<String>? onShowHistory;
 
   @override
   Widget build(BuildContext context) {
@@ -102,6 +116,7 @@ class CommitDetail extends StatelessWidget {
             onSelect: onSelectFile,
             onOpen: onOpenFile,
             onAsTreeChanged: onFilesAsTreeChanged,
+            onShowHistory: onShowHistory,
           ),
           Expanded(
             child: Padding(
@@ -119,7 +134,7 @@ class CommitDetail extends StatelessWidget {
       );
     }
 
-    return Column(
+    final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (header != null)
@@ -128,8 +143,18 @@ class CommitDetail extends StatelessWidget {
           _CommitHeader(commit: commits.single)
         else
           _RangeHeader(commits: commits),
+        ?subheader,
         Expanded(child: body),
       ],
+    );
+    // Scrolls where it's low, as with a panel open at a high zoom.
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        child: SizedBox(
+          height: math.max(constraints.maxHeight, _minHeight),
+          child: content,
+        ),
+      ),
     );
   }
 }
@@ -299,6 +324,7 @@ class _FileList extends StatefulWidget {
     required this.onSelect,
     required this.onOpen,
     required this.onAsTreeChanged,
+    required this.onShowHistory,
   });
 
   final List<DiffFileEntry> files;
@@ -306,7 +332,8 @@ class _FileList extends StatefulWidget {
   final DiffFileEntry selected;
   final ValueChanged<String> onSelect;
   final ValueChanged<String> onOpen;
-  final ValueChanged<bool> onAsTreeChanged;
+  final ValueChanged<bool>? onAsTreeChanged;
+  final ValueChanged<String>? onShowHistory;
 
   @override
   State<_FileList> createState() => _FileListState();
@@ -325,6 +352,9 @@ class _FileListState extends State<_FileList> {
       dimUnselected: widget.files.length > 1,
       onTap: () => widget.onSelect(file.path),
       onOpen: () => widget.onOpen(file.path),
+      onShowHistory: widget.onShowHistory == null
+          ? null
+          : () => widget.onShowHistory!(file.path),
     );
   }
 
@@ -370,7 +400,7 @@ class _FileListState extends State<_FileList> {
                   style: TextStyle(fontSize: 12, color: b.muted),
                 ),
                 const Spacer(),
-                IconButton(
+                if (widget.onAsTreeChanged != null) IconButton(
                   tooltip: widget.asTree
                       ? 'Show as flat list'
                       : 'Group by directory',
@@ -386,7 +416,7 @@ class _FileListState extends State<_FileList> {
                     minHeight: 28,
                   ),
                   padding: EdgeInsets.zero,
-                  onPressed: () => widget.onAsTreeChanged(!widget.asTree),
+                  onPressed: () => widget.onAsTreeChanged!(!widget.asTree),
                 ),
               ],
             ),
@@ -478,6 +508,7 @@ class _FileRow extends StatefulWidget {
     required this.dimUnselected,
     required this.onTap,
     required this.onOpen,
+    required this.onShowHistory,
   });
 
   final DiffFileEntry file;
@@ -491,6 +522,7 @@ class _FileRow extends StatefulWidget {
   final bool dimUnselected;
   final VoidCallback onTap;
   final VoidCallback onOpen;
+  final VoidCallback? onShowHistory;
 
   @override
   State<_FileRow> createState() => _FileRowState();
@@ -534,7 +566,10 @@ class _FileRowState extends State<_FileRow> {
                 left: 12 + (widget.indent == null ? 0 : widget.indent! + 20),
                 right: 12,
               ),
-              child: Row(
+              child: Stack(
+                alignment: AlignmentDirectional.centerEnd,
+                children: [
+                Row(
                 children: [
                   Tooltip(
                     message: statusLabel,
@@ -566,21 +601,9 @@ class _FileRowState extends State<_FileRow> {
                     '−${file.deletions}',
                     style: TextStyle(fontSize: 12, color: b.del),
                   ),
-                  const SizedBox(width: 8),
-                  Opacity(
-                    opacity: _hovered ? 1 : 0,
-                    child: IconButton(
-                      tooltip: 'Open in editor',
-                      icon: Icon(Icons.open_in_new, size: 14, color: b.muted),
-                      visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(
-                        minWidth: 24,
-                        minHeight: 24,
-                      ),
-                      onPressed: widget.onOpen,
-                    ),
-                  ),
+                ],
+                ),
+                _actions(b),
                 ],
               ),
             ),
@@ -589,6 +612,42 @@ class _FileRowState extends State<_FileRow> {
       ),
     );
   }
+
+  /// Only visible while the pointer is over the row, and on top of it, so
+  /// they don't take room from the file's name.
+  Widget _actions(BranchiColors b) => Opacity(
+    opacity: _hovered ? 1 : 0,
+    child: ColoredBox(
+      color: b.hover,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (widget.onShowHistory != null)
+            _action(
+              b,
+              translate('history_show'),
+              Icons.history,
+              widget.onShowHistory!,
+            ),
+          _action(b, 'Open in editor', Icons.open_in_new, widget.onOpen),
+        ],
+      ),
+    ),
+  );
+
+  Widget _action(
+    BranchiColors b,
+    String tooltip,
+    IconData icon,
+    VoidCallback onPressed,
+  ) => IconButton(
+    tooltip: tooltip,
+    icon: Icon(icon, size: 14, color: b.muted),
+    visualDensity: VisualDensity.compact,
+    padding: EdgeInsets.zero,
+    constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+    onPressed: onPressed,
+  );
 }
 
 enum _LineKind { add, del, context, hunk, meta }

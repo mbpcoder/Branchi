@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../l10n/app_locale.dart';
@@ -25,7 +27,7 @@ const double kRepoToolbarHeight = 46;
 ///
 /// 1. `Branchi  [tab] [tab] [+]  …  ☾ 📌 ⚙` - the open tabs, with the
 ///    app-wide buttons.
-/// 2. `[branch]  [History | Changes N | Files | Report]  …
+/// 2. `[branch]  [History | Changes N | Files | TODO | Report]  …
 ///    📁 >_ ⚙ [submodules] [hooks]  [● Auto 1:42 ▾]  Fetch  Pull  [Push]` - the selected tab's
 ///    repository toolbar; only when that tab has a repository open
 ///    ([controller] non-null).
@@ -162,6 +164,56 @@ class AppTopBar extends StatelessWidget {
 
   Widget _buildRepoToolbar(BuildContext context, RepoController controller) {
     final b = context.branchi;
+    final path = repoPath;
+    final tools = <_Tool>[
+      if (path != null)
+        (
+          label: translate('bs_open_explorer'),
+          icon: Icons.folder_open_outlined,
+          onTap: () => _openFileExplorer(context, path),
+        ),
+      if (onOpenTerminal != null)
+        (
+          label: translate('bs_open_terminal'),
+          icon: Icons.terminal,
+          onTap: onOpenTerminal,
+        ),
+      if (path != null) ...[
+        (
+          label: translate('bs_git_config'),
+          icon: Icons.settings_outlined,
+          onTap: () => showRemotesDialog(
+            context,
+            path,
+            onChanged: controller.refresh,
+          ),
+        ),
+        (
+          label: translate('submodules'),
+          icon: Icons.account_tree_outlined,
+          onTap: () => showSubmodulesDialog(
+            context,
+            repo: path,
+            onOpen: onOpenWorktree,
+            onChanged: controller.refresh,
+          ),
+        ),
+        (
+          label: translate('hooks'),
+          icon: Icons.phishing,
+          onTap: () => showHooksDialog(
+            context,
+            repo: path,
+            onChanged: controller.refresh,
+          ),
+        ),
+      ],
+    ];
+    // A narrow window, such as a zoomed one, keeps the room for the section
+    // tabs: the tools move into a menu, then Fetch and Pull too.
+    return LayoutBuilder(builder: (context, constraints) {
+    final toolsInMenu = constraints.maxWidth < _toolsInMenuBelow;
+    final remoteInMenu = constraints.maxWidth < _remoteInMenuBelow;
     return Container(
       height: kRepoToolbarHeight,
       padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -172,79 +224,69 @@ class AppTopBar extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: Row(
-              children: [
-                Flexible(
-                  child: BranchPill(
-                    controller: controller,
-                    onOpenWorktree: onOpenWorktree,
-                    onRemovingWorktree: onRemovingWorktree,
+            child: LayoutBuilder(
+              builder: (context, constraints) => Row(
+                children: [
+                  Flexible(
+                    child: BranchPill(
+                      controller: controller,
+                      onOpenWorktree: onOpenWorktree,
+                      onRemovingWorktree: onRemovingWorktree,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 24),
-                _SectionTabs(controller: controller),
-              ],
+                  const SizedBox(width: 24),
+                  // In a narrow window the sections shrink, leaving some
+                  // room for the branch.
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: math.max(0, constraints.maxWidth - 24 - 96 - 12),
+                    ),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: _SectionTabs(controller: controller),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                ],
+              ),
             ),
           ),
-          if (repoPath != null) ...[
-            _HoverBox(
-              tooltip: translate('bs_open_explorer'),
-              onTap: () => _openFileExplorer(context, repoPath!),
-              padding: const EdgeInsets.all(6),
-              child: Icon(Icons.folder_open_outlined, size: 16, color: b.muted),
-            ),
-            const SizedBox(width: 4),
-          ],
-          if (onOpenTerminal != null) ...[
-            _HoverBox(
-              tooltip: translate('bs_open_terminal'),
-              onTap: onOpenTerminal,
-              padding: const EdgeInsets.all(6),
-              child: Icon(Icons.terminal, size: 16, color: b.muted),
-            ),
-            const SizedBox(width: 4),
-          ],
-          if (repoPath != null) ...[
-            _HoverBox(
-              tooltip: translate('bs_git_config'),
-              onTap: () => showRemotesDialog(
-                context,
-                repoPath!,
-                onChanged: controller.refresh,
+          if (toolsInMenu)
+            _ToolsMenu(
+              tools: tools,
+              busy: remoteInMenu &&
+                  (controller.isFetching || controller.isPulling),
+              remote: [
+                if (remoteInMenu) ...[
+                  (
+                    label: translate('fetch'),
+                    icon: Icons.sync,
+                    onTap: controller.isFetching
+                        ? null
+                        : () => _runRemote(context, controller.fetch),
+                  ),
+                  (
+                    label: translate('pull'),
+                    icon: Icons.arrow_downward,
+                    onTap: controller.isPulling ||
+                            controller.currentBranch == null
+                        ? null
+                        : () => _runRemote(context, controller.pull),
+                  ),
+                ],
+              ],
+            )
+          else
+            for (final tool in tools) ...[
+              _HoverBox(
+                tooltip: tool.label,
+                onTap: tool.onTap,
+                padding: const EdgeInsets.all(6),
+                child: Icon(tool.icon, size: 16, color: b.muted),
               ),
-              padding: const EdgeInsets.all(6),
-              child: Icon(Icons.settings_outlined, size: 16, color: b.muted),
-            ),
-            const SizedBox(width: 4),
-            _HoverBox(
-              tooltip: translate('submodules'),
-              onTap: () => showSubmodulesDialog(
-                context,
-                repo: repoPath!,
-                onOpen: onOpenWorktree,
-                onChanged: controller.refresh,
-              ),
-              padding: const EdgeInsets.all(6),
-              child: Icon(
-                Icons.account_tree_outlined,
-                size: 16,
-                color: b.muted,
-              ),
-            ),
-            const SizedBox(width: 4),
-            _HoverBox(
-              tooltip: translate('hooks'),
-              onTap: () => showHooksDialog(
-                context,
-                repo: repoPath!,
-                onChanged: controller.refresh,
-              ),
-              padding: const EdgeInsets.all(6),
-              child: Icon(Icons.phishing, size: 16, color: b.muted),
-            ),
-            const SizedBox(width: 4),
-          ],
-          if (repoPath != null || onOpenTerminal != null)
+              const SizedBox(width: 4),
+            ],
+          if (tools.isNotEmpty)
             Container(
               width: 1,
               height: 18,
@@ -256,14 +298,78 @@ class AppTopBar extends StatelessWidget {
             isBusy: controller.isPulling,
           ),
           const SizedBox(width: 12),
-          _RemoteActions(controller: controller),
+          _RemoteActions(controller: controller, pushOnly: remoteInMenu),
         ],
+      ),
+    );
+    });
+  }
+}
+
+/// Toolbar widths, in English about where the section tabs would shrink.
+const double _toolsInMenuBelow = 1000;
+const double _remoteInMenuBelow = 800;
+
+/// A toolbar button or menu entry; disabled without [onTap].
+typedef _Tool = ({String label, IconData icon, VoidCallback? onTap});
+
+/// The toolbar's buttons that a narrow window has no room for.
+class _ToolsMenu extends StatelessWidget {
+  const _ToolsMenu({
+    required this.tools,
+    required this.remote,
+    required this.busy,
+  });
+
+  final List<_Tool> tools;
+
+  /// Fetch and Pull, if they are here too.
+  final List<_Tool> remote;
+
+  /// Shows a spinner, while one of [remote] runs.
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) {
+    final b = context.branchi;
+    Widget item(_Tool tool) => MenuItemButton(
+          onPressed: tool.onTap,
+          leadingIcon: Icon(tool.icon, size: 14, color: b.muted),
+          child: Text(tool.label),
+        );
+    return MenuAnchor(
+      alignmentOffset: const Offset(0, 6),
+      menuChildren: [
+        for (final tool in remote) item(tool),
+        if (remote.isNotEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 6),
+            child: Divider(height: 1),
+          ),
+        for (final tool in tools) item(tool),
+      ],
+      builder: (context, menu, _) => _HoverBox(
+        tooltip: translate('bs_more'),
+        onTap: () => menu.isOpen ? menu.close() : menu.open(),
+        padding: const EdgeInsets.all(6),
+        child: SizedBox.square(
+          dimension: 16,
+          child: busy
+              ? Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: CircularProgressIndicator(
+                    strokeWidth: 1.5,
+                    color: b.muted,
+                  ),
+                )
+              : Icon(Icons.more_horiz, size: 16, color: b.muted),
+        ),
       ),
     );
   }
 }
 
-/// `[History | Changes N | Files]` segmented control.
+/// `[History | Changes N | Files | TODO | Report]` segmented control.
 class _SectionTabs extends StatelessWidget {
   const _SectionTabs({required this.controller});
 
@@ -336,6 +442,8 @@ class _SectionTabs extends StatelessWidget {
           const SizedBox(width: 4),
           segment(RepoSection.files, translate('files'), AppShortcut.files),
           const SizedBox(width: 4),
+          segment(RepoSection.todo, translate('todo'), AppShortcut.todo),
+          const SizedBox(width: 4),
           segment(RepoSection.report, translate('report'), AppShortcut.report),
         ],
       ),
@@ -343,24 +451,28 @@ class _SectionTabs extends StatelessWidget {
   }
 }
 
+/// Runs a fetch, pull or push and shows why it failed, if it did.
+Future<void> _runRemote(
+  BuildContext context,
+  Future<GitActionResult?> Function() action,
+) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final result = await action();
+  if (result != null && !result.isSuccess) {
+    messenger?.showSnackBar(SnackBar(content: Text(result.error!)));
+  }
+}
+
 /// Fetch / Pull / [Push] buttons, backed by [RepoController] (which calls
 /// [GitActions]). Failures are shown in a snackbar; every run is recorded
 /// in the action log (shown in the footer and the logs panel).
 class _RemoteActions extends StatelessWidget {
-  const _RemoteActions({required this.controller});
+  const _RemoteActions({required this.controller, required this.pushOnly});
 
   final RepoController controller;
 
-  Future<void> _run(
-    BuildContext context,
-    Future<GitActionResult?> Function() action,
-  ) async {
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final result = await action();
-    if (result != null && !result.isSuccess) {
-      messenger?.showSnackBar(SnackBar(content: Text(result.error!)));
-    }
-  }
+  /// Fetch and Pull are in the [_ToolsMenu].
+  final bool pushOnly;
 
   @override
   Widget build(BuildContext context) {
@@ -393,13 +505,14 @@ class _RemoteActions extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (!pushOnly) ...[
         Tooltip(
           message: translate('fetch_tooltip'),
           child: TextButton(
             style: quiet,
             onPressed: controller.isFetching
                 ? null
-                : () => _run(context, controller.fetch),
+                : () => _runRemote(context, controller.fetch),
             child: label(translate('fetch'), controller.isFetching, b.muted),
           ),
         ),
@@ -410,17 +523,18 @@ class _RemoteActions extends StatelessWidget {
             style: quiet,
             onPressed: controller.isPulling || !hasBranch
                 ? null
-                : () => _run(context, controller.pull),
+                : () => _runRemote(context, controller.pull),
             child: label(translate('pull'), controller.isPulling, b.muted),
           ),
         ),
         const SizedBox(width: 8),
+        ],
         Tooltip(
           message: translate(isNew ? 'publish_tooltip' : 'push_tooltip'),
           child: FilledButton(
             onPressed: controller.isPushing || !hasBranch
                 ? null
-                : () => _run(
+                : () => _runRemote(
                       context,
                       () => pushBranch(
                         context,

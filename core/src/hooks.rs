@@ -470,7 +470,7 @@ fn spawn(
 }
 
 #[cfg(windows)]
-fn git_shell() -> Option<PathBuf> {
+pub(crate) fn git_shell() -> Option<PathBuf> {
     let env = |name: &str| std::env::var_os(name).map(PathBuf::from);
     // `git.exe` is in `cmd`, `bin` or `mingw64/bin` of its folder.
     let from_path = std::env::var_os("PATH").into_iter().flat_map(|path| {
@@ -497,7 +497,7 @@ fn git_shell() -> Option<PathBuf> {
 /// `PATH` as in the user's terminal. Apps started from the Finder get a bare
 /// one, without the tools (`node`, `php`, …) hooks call.
 #[cfg(target_os = "macos")]
-fn login_path() -> Option<&'static str> {
+pub(crate) fn login_path() -> Option<&'static str> {
     use std::sync::OnceLock;
     use std::time::{Duration, Instant};
     static PATH: OnceLock<Option<String>> = OnceLock::new();
@@ -530,7 +530,7 @@ fn login_path() -> Option<&'static str> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn login_path() -> Option<&'static str> {
+pub(crate) fn login_path() -> Option<&'static str> {
     None
 }
 

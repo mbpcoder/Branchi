@@ -7,9 +7,12 @@
 //! MUST pass any non-null returned string to [`branchi_free_string`]
 //! exactly once to release it.
 
+use crate::credentials;
 use crate::git::{self, GitRepo, ProxyMode};
+use crate::ssh;
 use serde::Serialize;
 use std::ffi::{c_char, CStr, CString};
+use std::path::Path;
 
 /// Initializes the rotating file logger (`logs/branchi-core.log`, 30 days
 /// of history). Safe to call more than once and from either side of the
@@ -28,12 +31,58 @@ fn result_to_c_string<T>(result: anyhow::Result<T>) -> *mut c_char {
     match result {
         Ok(_) => std::ptr::null_mut(),
         Err(err) => {
-            log::error!("{err:?}");
-            CString::new(err.to_string())
+            log::error!("{}", hide_logins(&format!("{err:?}")));
+            CString::new(error_text(&err))
                 .unwrap_or_else(|_| CString::new("unknown error").unwrap())
                 .into_raw()
         }
     }
+}
+
+/// The message for `err` with what caused it, on one line unless a part has
+/// several: "failed to push branch: main: failed to resolve address …".
+fn error_text(err: &anyhow::Error) -> String {
+    let mut text = String::new();
+    for cause in err.chain() {
+        let part = match cause.downcast_ref::<git2::Error>() {
+            // Without "; class=Net (12)".
+            Some(error) => error.message().to_string(),
+            None => cause.to_string(),
+        };
+        // Some messages already repeat their cause.
+        if text.contains(part.trim()) {
+            continue;
+        }
+        if !text.is_empty() {
+            text.push_str(": ");
+        }
+        text.push_str(part.trim());
+        // A full sentence was written for the user and needs no cause.
+        if text.ends_with('.') {
+            break;
+        }
+    }
+    hide_logins(&text)
+}
+
+/// `text` without the user names and passwords (or tokens) in its URLs.
+fn hide_logins(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("://") {
+        let (before, url) = rest.split_at(start + 3);
+        shown.push_str(before);
+        let url_end = url.find(char::is_whitespace).unwrap_or(url.len());
+        let host_end = url[..url_end].find('/').unwrap_or(url_end);
+        let login_end = url[..host_end].rfind('@').or_else(|| {
+            // A `/` in a password that should have been encoded.
+            let (_, port) = url[..host_end].split_once(':')?;
+            let is_port = !port.contains(|c: char| !c.is_ascii_digit());
+            url[..url_end].rfind('@').filter(|_| !is_port)
+        });
+        rest = &url[login_end.map_or(0, |at| at + 1)..];
+    }
+    shown + rest
 }
 
 /// Converts a `Result` into a JSON string of the shape
@@ -45,9 +94,9 @@ fn result_to_json_c_string<T: Serialize>(result: anyhow::Result<T>) -> *mut c_ch
     let payload = match result {
         Ok(value) => serde_json::json!({ "ok": value }),
         Err(err) => {
-            log::error!("{err:?}");
+            log::error!("{}", hide_logins(&format!("{err:?}")));
             let hook = err.downcast_ref::<crate::hooks::HookFailed>();
-            serde_json::json!({ "error": err.to_string(), "hook": hook })
+            serde_json::json!({ "error": error_text(&err), "hook": hook })
         }
     };
     let text = serde_json::to_string(&payload)
@@ -343,7 +392,8 @@ pub unsafe extern "C" fn branchi_unmerged_commits(
 /// true, `name` must be a remote-tracking branch (e.g. `origin/feature`) and
 /// this just fetches its remote. Otherwise `name` is a local branch that is
 /// fast-forwarded to its upstream (fetching first); it fails rather than
-/// merging if the branch has diverged from its upstream.
+/// merging if the branch has diverged from its upstream. In the `background`
+/// it never asks the user to sign in.
 ///
 /// # Safety
 /// `path` and `name` must be valid, NUL-terminated UTF-8 C strings that
@@ -353,10 +403,12 @@ pub unsafe extern "C" fn branchi_update_branch(
     path: *const c_char,
     name: *const c_char,
     is_remote: bool,
+    background: bool,
 ) -> *mut c_char {
     let path = c_str_to_string(path);
     let name = c_str_to_string(name);
     let result = GitRepo::open(&path).and_then(|repo| {
+        let repo = repo.without_prompts(background);
         if is_remote {
             repo.fetch_remote_for_branch(&name)
         } else {
@@ -693,31 +745,41 @@ pub unsafe extern "C" fn branchi_global_proxy_set(url: *const c_char) -> *mut c_
     result_to_c_string(git::set_global_proxy(&url))
 }
 
-/// Returns the proxy setting of the repository at `path` itself:
-/// `{"ok": RepoProxy}` or `{"error": "..."}`.
+/// Returns the proxy setting of the repository at `path` itself, or of its
+/// `remote` alone if that isn't empty: `{"ok": RepoProxy}` or
+/// `{"error": "..."}`.
 ///
 /// # Safety
-/// `path` must be a valid, NUL-terminated UTF-8 C string that outlives the
-/// call.
+/// `path` and `remote` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
 #[no_mangle]
-pub unsafe extern "C" fn branchi_repo_proxy_get(path: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn branchi_repo_proxy_get(
+    path: *const c_char,
+    remote: *const c_char,
+) -> *mut c_char {
     let path = c_str_to_string(path);
-    result_to_json_c_string(GitRepo::open(&path).and_then(|repo| repo.proxy()))
+    let remote = c_str_to_string(remote);
+    let remote = Some(remote.as_str()).filter(|name| !name.is_empty());
+    result_to_json_c_string(GitRepo::open(&path).and_then(|repo| repo.proxy(remote)))
 }
 
-/// Changes the proxy setting of the repository at `path`. `mode` is
-/// `inherit`, `custom` or `none`; `url` is only used with `custom`.
+/// Changes the proxy setting of the repository at `path`, or of its `remote`
+/// alone if that isn't empty. `mode` is `inherit`, `custom` or `none`; `url`
+/// is only used with `custom`.
 ///
 /// # Safety
-/// `path`, `mode` and `url` must be valid, NUL-terminated UTF-8 C strings
-/// that outlive the call.
+/// All arguments must be valid, NUL-terminated UTF-8 C strings that outlive
+/// the call.
 #[no_mangle]
 pub unsafe extern "C" fn branchi_repo_proxy_set(
     path: *const c_char,
+    remote: *const c_char,
     mode: *const c_char,
     url: *const c_char,
 ) -> *mut c_char {
     let path = c_str_to_string(path);
+    let remote = c_str_to_string(remote);
+    let remote = Some(remote.as_str()).filter(|name| !name.is_empty());
     let mode = c_str_to_string(mode);
     let url = c_str_to_string(url);
     let result = match mode.as_str() {
@@ -726,8 +788,209 @@ pub unsafe extern "C" fn branchi_repo_proxy_set(
         "none" => Ok(ProxyMode::None),
         _ => Err(anyhow::anyhow!("unknown proxy mode: {mode}")),
     }
-    .and_then(|mode| GitRepo::open(&path)?.set_proxy(mode, &url));
+    .and_then(|mode| GitRepo::open(&path)?.set_proxy(remote, mode, &url));
     result_to_c_string(result)
+}
+
+/// Whether Git Credential Manager is installed: `{"ok": GcmStatus}`.
+#[no_mangle]
+pub extern "C" fn branchi_gcm_status() -> *mut c_char {
+    result_to_json_c_string(Ok(credentials::gcm_status()))
+}
+
+/// Returns the hosts whose sign-in is set up in git's global config:
+/// `{"ok": [CredentialHost, ...]}` or `{"error": "..."}`.
+#[no_mangle]
+pub extern "C" fn branchi_credential_hosts() -> *mut c_char {
+    result_to_json_c_string(credentials::credential_hosts())
+}
+
+/// Saves a `CredentialHost`, given as JSON, in git's global config, in place
+/// of the settings of the host `replaces` if that isn't empty.
+///
+/// # Safety
+/// `settings` and `replaces` must be valid, NUL-terminated UTF-8 C strings
+/// that outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_credential_host_set(
+    settings: *const c_char,
+    replaces: *const c_char,
+) -> *mut c_char {
+    let settings = c_str_to_string(settings);
+    let replaces = c_str_to_string(replaces);
+    let replaces = (!replaces.is_empty()).then_some(replaces.as_str());
+    let result = serde_json::from_str(&settings)
+        .map_err(anyhow::Error::from)
+        .and_then(|settings| credentials::set_credential_host(&settings, replaces));
+    result_to_c_string(result)
+}
+
+/// Removes the settings of `host` from git's global config.
+///
+/// # Safety
+/// `host` must be a valid, NUL-terminated UTF-8 C string that outlives the
+/// call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_credential_host_remove(host: *const c_char) -> *mut c_char {
+    result_to_c_string(credentials::remove_credential_host(&c_str_to_string(host)))
+}
+
+/// Signs in to `host`, waiting for the user, and returns the user name:
+/// `{"ok": "<name>"}` or `{"error": "..."}`. A non-empty `path` signs in to
+/// the account the repository there uses.
+///
+/// # Safety
+/// `host` and `path` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_sign_in(host: *const c_char, path: *const c_char) -> *mut c_char {
+    let host = c_str_to_string(host);
+    let path = c_str_to_string(path);
+    let repo = (!path.is_empty()).then(|| Path::new(&path));
+    result_to_json_c_string(credentials::sign_in(&host, repo))
+}
+
+/// Removes the stored logins for `host`; `path` is as for
+/// [`branchi_sign_in`].
+///
+/// # Safety
+/// `host` and `path` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_sign_out(host: *const c_char, path: *const c_char) -> *mut c_char {
+    let host = c_str_to_string(host);
+    let path = c_str_to_string(path);
+    let repo = (!path.is_empty()).then(|| Path::new(&path));
+    result_to_c_string(credentials::sign_out(&host, repo))
+}
+
+/// Returns the accounts the repository at `path` uses on the hosts of its
+/// remotes: `{"ok": [RepoAccount, ...]}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `path` must be a valid, NUL-terminated UTF-8 C string that outlives the
+/// call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_repo_accounts(path: *const c_char) -> *mut c_char {
+    let path = c_str_to_string(path);
+    result_to_json_c_string(GitRepo::open(&path).and_then(|repo| repo.accounts()))
+}
+
+/// Changes the account the repository at `path` uses on `host`; an empty
+/// `account` goes back to the default one.
+///
+/// # Safety
+/// `path`, `host` and `account` must be valid, NUL-terminated UTF-8 C
+/// strings that outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_repo_account_set(
+    path: *const c_char,
+    host: *const c_char,
+    account: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let host = c_str_to_string(host);
+    let account = c_str_to_string(account);
+    result_to_c_string(GitRepo::open(&path).and_then(|repo| repo.set_account(&host, &account)))
+}
+
+/// Has `show` called with an id and a `ssh::Prompt` as JSON whenever ssh asks
+/// something, from any thread. It must return at once, free the string with
+/// [`branchi_free_string`], and have [`branchi_ssh_answer`] called later.
+#[no_mangle]
+pub extern "C" fn branchi_set_ssh_prompt_handler(show: extern "C" fn(u64, *mut c_char)) {
+    ssh::set_prompt_handler(move |id, prompt| {
+        show(id, result_to_json_c_string(Ok(prompt)));
+    });
+}
+
+/// Answers the prompt `id`; a null `answer` cancels it.
+///
+/// # Safety
+/// `answer` must be a valid, NUL-terminated UTF-8 C string that outlives the
+/// call, or null.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_ssh_answer(id: u64, answer: *const c_char) {
+    ssh::answer(id, (!answer.is_null()).then(|| c_str_to_string(answer)));
+}
+
+/// Returns the key pairs in `~/.ssh`: `{"ok": [SshKey, ...]}` or
+/// `{"error": "..."}`.
+#[no_mangle]
+pub extern "C" fn branchi_ssh_keys() -> *mut c_char {
+    result_to_json_c_string(ssh::keys())
+}
+
+/// Creates a key pair in `~/.ssh`, see [`ssh::create_key`]:
+/// `{"ok": SshKey}` or `{"error": "..."}`.
+///
+/// # Safety
+/// All arguments must be valid, NUL-terminated UTF-8 C strings that outlive
+/// the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_ssh_create_key(
+    name: *const c_char,
+    kind: *const c_char,
+    comment: *const c_char,
+    passphrase: *const c_char,
+) -> *mut c_char {
+    result_to_json_c_string(ssh::create_key(
+        &c_str_to_string(name),
+        &c_str_to_string(kind),
+        &c_str_to_string(comment),
+        &c_str_to_string(passphrase),
+    ))
+}
+
+/// Returns the hosts with a key of their own in `~/.ssh/config`:
+/// `{"ok": [HostKey, ...]}` or `{"error": "..."}`.
+#[no_mangle]
+pub extern "C" fn branchi_ssh_host_keys() -> *mut c_char {
+    result_to_json_c_string(ssh::host_keys())
+}
+
+/// Has `host` use the key file `key`; an empty one removes its key.
+///
+/// # Safety
+/// `host` and `key` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_ssh_set_host_key(
+    host: *const c_char,
+    key: *const c_char,
+) -> *mut c_char {
+    result_to_c_string(ssh::set_host_key(
+        &c_str_to_string(host),
+        &c_str_to_string(key),
+    ))
+}
+
+/// Returns the key the repository at `path` uses: `{"ok": RepoSshKey}` or
+/// `{"error": "..."}`.
+///
+/// # Safety
+/// `path` must be a valid, NUL-terminated UTF-8 C string that outlives the
+/// call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_repo_ssh_key(path: *const c_char) -> *mut c_char {
+    let path = c_str_to_string(path);
+    result_to_json_c_string(GitRepo::open(&path).and_then(|repo| repo.ssh_key()))
+}
+
+/// Has the repository at `path` use the key file `key`; an empty one goes
+/// back to the default.
+///
+/// # Safety
+/// `path` and `key` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_repo_ssh_key_set(
+    path: *const c_char,
+    key: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let key = c_str_to_string(key);
+    result_to_c_string(GitRepo::open(&path).and_then(|repo| repo.set_ssh_key(&key)))
 }
 
 /// Moves `path` (a file or directory) to the OS trash / Recycle Bin.
@@ -863,6 +1126,54 @@ mod tests {
         let err = unsafe { branchi_init(path.as_ptr()) };
         assert!(!err.is_null());
         unsafe { branchi_free_string(err) };
+    }
+
+    #[test]
+    fn errors_include_their_cause() {
+        let cause = |text: &str| anyhow::Error::from(git2::Error::from_str(text));
+        let text = |error: anyhow::Error| error_text(&error);
+
+        let error = cause("connection refused").context("failed to fetch remote: origin");
+        assert_eq!(
+            text(error),
+            "failed to fetch remote: origin: connection refused"
+        );
+        // Login::finish puts the text of the same error in front.
+        let error = cause("host refused the login")
+            .context("failed to push branch: main")
+            .context("host refused the login");
+        assert_eq!(
+            text(error),
+            "host refused the login: failed to push branch: main"
+        );
+        let error = cause("reference not found").context("There is no commit yet.");
+        assert_eq!(text(error), "There is no commit yet.");
+
+        let hook = crate::hooks::HookFailed {
+            name: "pre-push".into(),
+            output: "line 1\nline 2".into(),
+        };
+        let expected = hook.to_string();
+        assert_eq!(text(hook.into()), expected);
+    }
+
+    #[test]
+    fn errors_hide_logins() {
+        for (text, shown) in [
+            (
+                "invalid URL: 'http://me:p@ss@host:8080'",
+                "invalid URL: 'http://host:8080'",
+            ),
+            (
+                "a https://token@h/r b http://x:y@z",
+                "a https://h/r b http://z",
+            ),
+            ("http://me:pa/ss@host:1", "http://host:1"),
+            ("https://h:8443/a@b", "https://h:8443/a@b"),
+            ("ssh to git@host:team/app", "ssh to git@host:team/app"),
+        ] {
+            assert_eq!(hide_logins(text), shown);
+        }
     }
 }
 
@@ -1168,6 +1479,47 @@ pub unsafe extern "C" fn branchi_log_page(
     let options = c_str_to_string(options);
     result_to_json_c_string(
         parse_json(&options).and_then(|options| GitRepo::open(&path)?.log_page(&options)),
+    )
+}
+
+/// The commits that changed one file, as `{"ok": FileHistoryPage}`.
+/// `options` is a JSON `FileHistoryQuery`.
+///
+/// # Safety
+/// `path` and `options` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_file_history(
+    path: *const c_char,
+    options: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let options = c_str_to_string(options);
+    result_to_json_c_string(
+        parse_json(&options).and_then(|options| GitRepo::open(&path)?.file_history(&options)),
+    )
+}
+
+/// Like [`branchi_commit_diff`], but only of `file`, which was `old_file`
+/// before the commit unless that is empty.
+///
+/// # Safety
+/// All arguments must be valid, NUL-terminated UTF-8 C strings that outlive
+/// the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_file_commit_diff(
+    path: *const c_char,
+    commit_id: *const c_char,
+    file: *const c_char,
+    old_file: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let commit_id = c_str_to_string(commit_id);
+    let file = c_str_to_string(file);
+    let old_file = c_str_to_string(old_file);
+    let old_file = Some(old_file.as_str()).filter(|name| !name.is_empty());
+    result_to_json_c_string(
+        GitRepo::open(&path).and_then(|repo| repo.file_commit_diff(&commit_id, &file, old_file)),
     )
 }
 

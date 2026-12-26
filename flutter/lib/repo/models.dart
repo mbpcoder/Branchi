@@ -56,6 +56,38 @@ class CommitEntry {
   String get shortId => id.length > 7 ? id.substring(0, 7) : id;
 }
 
+/// A commit that changed one file, as in the core's `FileCommit`.
+class FileCommit {
+  FileCommit.fromJson(Map<String, dynamic> json)
+    : commit = CommitEntry.fromJson(json),
+      file = json['file'] as String,
+      oldFile = json['old_file'] as String?;
+
+  final CommitEntry commit;
+
+  /// The file's path in this commit.
+  final String file;
+
+  /// Its path before, if this commit renamed it.
+  final String? oldFile;
+}
+
+/// Part of a file's history, as returned by `branchi_file_history`.
+class FileHistoryPage {
+  FileHistoryPage.fromJson(Map<String, dynamic> json)
+    : commits = [
+        for (final commit in json['commits'] as List)
+          FileCommit.fromJson(commit as Map<String, dynamic>),
+      ],
+      next = json['next'] as List;
+
+  /// May be empty before the end of history.
+  final List<FileCommit> commits;
+
+  /// Where the next page continues; empty at the end of history.
+  final List<dynamic> next;
+}
+
 /// Part of the commit log, as returned by `branchi_log_page`.
 class LogPage {
   LogPage.fromJson(Map<String, dynamic> json)
@@ -189,6 +221,102 @@ class RepoProxy {
   final String? url;
 }
 
+/// Whether Git Credential Manager is installed, from `branchi_gcm_status`.
+class GcmStatus {
+  const GcmStatus({required this.installed, this.version});
+
+  factory GcmStatus.fromJson(Map<String, dynamic> json) => GcmStatus(
+    installed: json['installed'] as bool,
+    version: json['version'] as String?,
+  );
+
+  final bool installed;
+  final String? version;
+}
+
+/// Names match the core's `CredentialHost.provider`.
+enum CredentialProvider {
+  github('GitHub'),
+  gitlab('GitLab');
+
+  const CredentialProvider(this.label);
+
+  final String label;
+}
+
+/// How Git Credential Manager signs in; [gcmName] is its own name for it.
+enum SignInMethod {
+  ask(''),
+  browser('browser'),
+  token('pat'),
+  password('basic');
+
+  const SignInMethod(this.gcmName);
+
+  final String gcmName;
+
+  /// Null for a list of methods, which only the git config can hold.
+  static SignInMethod? of(String gcmName) =>
+      values.where((method) => method.gcmName == gcmName).firstOrNull;
+}
+
+/// How to sign in to one host, as in the core's `CredentialHost`.
+class CredentialHost {
+  const CredentialHost({
+    required this.host,
+    required this.provider,
+    this.methods = '',
+    this.clientId = '',
+    this.clientSecret = '',
+  });
+
+  factory CredentialHost.fromJson(Map<String, dynamic> json) => CredentialHost(
+    host: json['host'] as String,
+    provider: CredentialProvider.values.byName(json['provider'] as String),
+    methods: json['methods'] as String,
+    clientId: json['client_id'] as String,
+    clientSecret: json['client_secret'] as String,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'host': host,
+    'provider': provider.name,
+    'methods': methods,
+    'client_id': clientId,
+    'client_secret': clientSecret,
+  };
+
+  final String host;
+  final CredentialProvider provider;
+
+  /// See [SignInMethod.gcmName].
+  final String methods;
+
+  /// The OAuth application of a self-hosted GitLab.
+  final String clientId;
+  final String clientSecret;
+}
+
+/// The account a repository uses on one host, as returned by
+/// `branchi_repo_accounts`.
+class RepoAccount {
+  const RepoAccount({required this.host, this.account, this.urlUsername});
+
+  factory RepoAccount.fromJson(Map<String, dynamic> json) => RepoAccount(
+    host: json['host'] as String,
+    account: json['account'] as String?,
+    urlUsername: json['url_username'] as String?,
+  );
+
+  final String host;
+
+  /// Null for the default one.
+  final String? account;
+
+  /// The user name in the remote's URL, which wins over [account].
+  final String? urlUsername;
+}
+
 /// Shown as a hint in the proxy address fields.
 const String kProxyUrlExample = 'http://user:password@host:8080';
 
@@ -264,4 +392,68 @@ class DiffFileEntry {
   final int additions;
   final int deletions;
   final String patch;
+}
+
+/// A key pair in `~/.ssh`, as in the core's `SshKey`.
+class SshKey {
+  const SshKey({
+    required this.path,
+    required this.kind,
+    required this.fingerprint,
+    required this.comment,
+    required this.publicKey,
+  });
+
+  factory SshKey.fromJson(Map<String, dynamic> json) => SshKey(
+    path: json['path'] as String,
+    kind: json['kind'] as String,
+    fingerprint: json['fingerprint'] as String,
+    comment: json['comment'] as String,
+    publicKey: json['public_key'] as String,
+  );
+
+  /// Of the private key, with `/` on every platform.
+  final String path;
+  final String kind;
+  final String fingerprint;
+  final String comment;
+
+  /// The line to add to a server.
+  final String publicKey;
+
+  String get name => path.substring(path.lastIndexOf('/') + 1);
+}
+
+/// A host with a key of its own, as in the core's `HostKey`.
+class SshHostKey {
+  const SshHostKey({required this.host, required this.path});
+
+  factory SshHostKey.fromJson(Map<String, dynamic> json) => SshHostKey(
+    host: json['host'] as String,
+    path: json['path'] as String,
+  );
+
+  final String host;
+  final String path;
+}
+
+/// The key a repository uses for SSH, as in the core's `RepoSshKey`.
+class RepoSshKey {
+  const RepoSshKey({this.path, this.command, required this.hasSshRemote});
+
+  factory RepoSshKey.fromJson(Map<String, dynamic> json) => RepoSshKey(
+    path: json['path'] as String?,
+    command: json['command'] as String?,
+    hasSshRemote: json['has_ssh_remote'] as bool,
+  );
+
+  /// Its own key, if it has one.
+  final String? path;
+
+  /// A `core.sshCommand` that does more than choose a key.
+  final String? command;
+  final bool hasSshRemote;
+
+  /// Whether there is anything to choose.
+  bool get isShown => hasSshRemote || path != null || command != null;
 }

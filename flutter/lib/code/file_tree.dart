@@ -10,6 +10,7 @@ import '../repo/file_explorer.dart';
 import '../repo/git_actions.dart';
 import '../repo/models.dart';
 import '../theme/app_theme.dart';
+import '../widgets/context_menu.dart';
 import 'file_ops.dart';
 
 /// Bumped whenever a file is written from the editor, so any visible
@@ -35,6 +36,7 @@ class FileTree extends StatefulWidget {
     this.onPathDeleted,
     this.onSearch,
     this.onSearchContent,
+    this.onShowHistory,
   });
 
   final String rootPath;
@@ -57,6 +59,9 @@ class FileTree extends StatefulWidget {
 
   /// Switches the sidebar to "search in files".
   final VoidCallback? onSearchContent;
+
+  /// Shows the commits that changed the file at a path.
+  final ValueChanged<String>? onShowHistory;
 
   @override
   State<FileTree> createState() => _FileTreeState();
@@ -466,7 +471,6 @@ class _FileTreeState extends State<FileTree> {
   Future<void> _showContextMenu(Offset globalPosition, String? path) async {
     _focusNode.requestFocus();
     if (path != null) setState(() => _selected = path);
-    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
     final isRoot = path == null || p.equals(path, widget.rootPath);
     final mod = Platform.isMacOS ? '⌘' : 'Ctrl+';
     final revealLabel = translate(
@@ -498,12 +502,9 @@ class _FileTreeState extends State<FileTree> {
       );
     }
 
-    final action = await showMenu<String>(
-      context: context,
-      position: RelativeRect.fromRect(
-        globalPosition & const Size(1, 1),
-        Offset.zero & overlay.size,
-      ),
+    final action = await showContextMenu<String>(
+      context,
+      globalPosition,
       items: [
         item('new_file', translate('file_new_file')),
         item('new_folder', translate('file_new_folder')),
@@ -523,6 +524,10 @@ class _FileTreeState extends State<FileTree> {
         if (!isRoot)
           item('copy_relative_path', translate('file_copy_relative_path')),
         item('reveal', revealLabel),
+        if (widget.onShowHistory != null &&
+            !isRoot &&
+            FileSystemEntity.isFileSync(path))
+          item('history', translate('history_show')),
         if (!isRoot) ...[
           const PopupMenuDivider(),
           item('rename', translate('file_rename'), shortcut: 'F2'),
@@ -547,6 +552,8 @@ class _FileTreeState extends State<FileTree> {
         await _copyPath(target, relative: true);
       case 'reveal':
         await _reveal(target);
+      case 'history':
+        widget.onShowHistory!(target);
       case 'cut':
         _cut(path!);
       case 'copy':

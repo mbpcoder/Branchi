@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n/app_locale.dart';
 import '../theme/app_theme.dart';
+import '../widgets/context_menu.dart';
 import 'branch_base_prefs.dart';
 import 'choose_remote.dart';
 import 'file_explorer.dart';
@@ -37,14 +38,10 @@ Future<int?> showBranchWatchIntervalMenu(
   Offset position, {
   required int? currentIntervalMinutes,
 }) async {
-  final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
   final currentValue = currentIntervalMinutes ?? kBranchWatchOffValue;
-  final selected = await showMenu<int>(
-    context: context,
-    position: RelativeRect.fromRect(
-      position & const Size(1, 1),
-      Offset.zero & overlay.size,
-    ),
+  final selected = await showContextMenu<int>(
+    context,
+    position,
     initialValue: currentValue,
     items: [
       for (final minutes in kBranchWatchIntervalsMinutes)
@@ -431,14 +428,9 @@ class _BranchSidebarState extends State<BranchSidebar> {
   }
 
   Future<void> _showTagMenu(Offset position, TagEntry tag) async {
-    final overlay =
-        Overlay.of(context).context.findRenderObject() as RenderBox;
-    final action = await showMenu<String>(
-      context: context,
-      position: RelativeRect.fromRect(
-        position & const Size(1, 1),
-        Offset.zero & overlay.size,
-      ),
+    final action = await showContextMenu<String>(
+      context,
+      position,
       items: [
         PopupMenuItem(value: 'history', child: Text(translate('history_show'))),
         PopupMenuItem(value: 'push', child: Text(translate('tag_push'))),
@@ -586,16 +578,11 @@ class _BranchSidebarState extends State<BranchSidebar> {
         : null;
     final hasMergeItems =
         canMergeIn || base != null || mergeBaseInto != null;
-    final overlay =
-        Overlay.of(context).context.findRenderObject() as RenderBox;
-    final action = await showMenu<String>(
-      context: context,
+    final action = await showContextMenu<String>(
+      context,
+      position,
       // Wider than the default 280px, so branch names fit on a line or two.
       constraints: const BoxConstraints(minWidth: 180, maxWidth: 360),
-      position: RelativeRect.fromRect(
-        position & const Size(1, 1),
-        Offset.zero & overlay.size,
-      ),
       items: [
         PopupMenuItem(value: 'checkout', child: Text(translate('bs_checkout'))),
         PopupMenuItem(value: 'update', child: Text(translate('bs_update'))),
@@ -703,15 +690,10 @@ class _BranchSidebarState extends State<BranchSidebar> {
   }
 
   Future<void> _showOverflowMenu(Offset position) async {
-    final overlay =
-        Overlay.of(context).context.findRenderObject() as RenderBox;
     final interval = widget.watchIntervalMinutes;
-    final action = await showMenu<String>(
-      context: context,
-      position: RelativeRect.fromRect(
-        position & const Size(1, 1),
-        Offset.zero & overlay.size,
-      ),
+    final action = await showContextMenu<String>(
+      context,
+      position,
       items: [
         CheckedPopupMenuItem(
           value: 'sort_name',

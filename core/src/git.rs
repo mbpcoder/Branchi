@@ -3,6 +3,7 @@
 //! opening/cloning repos, status, history, diffs, branches, staging and
 //! committing.
 
+use crate::credentials::Login;
 use crate::merge::MergeKind;
 use crate::socks::{is_socks_scheme, SocksBridge, SocksProxy};
 use anyhow::{Context, Result};
@@ -23,6 +24,8 @@ pub struct GitRepo {
     pub(crate) repo: Repository,
     /// See [`GitRepo::without_hooks`].
     pub(crate) skip_hooks: bool,
+    /// See [`GitRepo::without_prompts`].
+    pub(crate) quiet: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -268,6 +271,7 @@ impl GitRepo {
         Self {
             repo,
             skip_hooks: false,
+            quiet: false,
         }
     }
 
@@ -288,27 +292,27 @@ impl GitRepo {
     /// Clone `url` into `path`.
     ///
     /// Authenticates the same way fetch and push do (see
-    /// [`remote_credentials`]), using the global git config since there is
-    /// no repository config yet. Without this a private HTTPS repo fails
+    /// [`Login`]), using the global git config since there is no repository
+    /// config yet. Without this a private HTTPS repo fails
     /// with a 401.
     pub fn clone(url: &str, path: impl AsRef<Path>) -> Result<Self> {
         let config = git2::Config::open_default().ok();
 
         let proxy = Proxy::find(config.as_ref(), None, url)?;
+        let login = Login::new(&std::env::temp_dir(), config, true);
         let mut callbacks = git2::RemoteCallbacks::new();
-        callbacks.credentials(|url, username, allowed| {
-            remote_credentials(config.as_ref(), url, username, allowed)
-        });
+        callbacks.credentials(|url, username, allowed| login.credentials(url, username, allowed));
 
         let mut fetch_options = git2::FetchOptions::new();
         fetch_options.remote_callbacks(callbacks);
         fetch_options.proxy_options(proxy.options());
 
-        let repo = git2::build::RepoBuilder::new()
+        let result = git2::build::RepoBuilder::new()
             .fetch_options(fetch_options)
             .clone(url, path.as_ref())
             .with_context(|| format!("failed to clone {url} into {}", path.as_ref().display()))
-            .map_err(|e| proxy.explain(e))?;
+            .map_err(|e| proxy.explain(e));
+        let repo = login.finish(result)?;
         Ok(Self::new(repo))
     }
 
@@ -1097,10 +1101,9 @@ impl GitRepo {
             .with_context(|| format!("remote not found: {remote_name}"))?;
 
         let proxy = self.proxy_for(&remote, false)?;
+        let login = self.login();
         let mut callbacks = git2::RemoteCallbacks::new();
-        callbacks.credentials(|url, username, allowed| {
-            self.credentials_callback(url, username, allowed)
-        });
+        callbacks.credentials(|url, username, allowed| login.credentials(url, username, allowed));
 
         let mut fetch_options = git2::FetchOptions::new();
         fetch_options.remote_callbacks(callbacks);
@@ -1110,11 +1113,11 @@ impl GitRepo {
             fetch_options.prune(git2::FetchPrune::On);
         }
 
-        remote
+        let result = remote
             .fetch(&[] as &[&str], Some(&mut fetch_options), None)
             .with_context(|| format!("failed to fetch remote: {remote_name}"))
-            .map_err(|e| proxy.explain(e))?;
-        Ok(())
+            .map_err(|e| proxy.explain(e));
+        login.finish(result)
     }
 
     /// Updates local branch `name` to its upstream: fetches the upstream's
@@ -1290,10 +1293,9 @@ impl GitRepo {
 
         let proxy = self.proxy_for(&remote, true)?;
         let rejected = std::cell::RefCell::new(None::<String>);
+        let login = self.login();
         let mut callbacks = git2::RemoteCallbacks::new();
-        callbacks.credentials(|url, username, allowed| {
-            self.credentials_callback(url, username, allowed)
-        });
+        callbacks.credentials(|url, username, allowed| login.credentials(url, username, allowed));
         callbacks.push_update_reference(|_refname, status| {
             if let Some(message) = status {
                 *rejected.borrow_mut() = Some(message.to_string());
@@ -1304,11 +1306,12 @@ impl GitRepo {
         push_options.remote_callbacks(callbacks);
         push_options.proxy_options(proxy.options());
 
-        remote
+        let result = remote
             .push(&[refspec], Some(&mut push_options))
             .with_context(|| format!("failed to {what}"))
-            .map_err(|e| proxy.explain(e))?;
+            .map_err(|e| proxy.explain(e));
         drop(push_options);
+        login.finish(result)?;
         if let Some(message) = rejected.into_inner() {
             anyhow::bail!("{remote_name} refused to {what}: {message}");
         }
@@ -1327,10 +1330,9 @@ impl GitRepo {
             .with_context(|| format!("remote not found: {remote_name}"))?;
         let proxy = self.proxy_for(&remote, true)?;
         let found = std::cell::Cell::new(None);
+        let login = self.login();
         let mut callbacks = git2::RemoteCallbacks::new();
-        callbacks.credentials(|url, username, allowed| {
-            self.credentials_callback(url, username, allowed)
-        });
+        callbacks.credentials(|url, username, allowed| login.credentials(url, username, allowed));
         callbacks.push_negotiation(|updates| {
             found.set(updates.first().map(|update| update.src()));
             Err(git2::Error::from_str("only looking"))
@@ -1340,14 +1342,15 @@ impl GitRepo {
         options.proxy_options(proxy.options());
         let result = remote.push(&[format!("{refname}:{refname}")], Some(&mut options));
         drop(options);
-        match (found.get(), result) {
+        let result = match (found.get(), result) {
             (Some(id), _) => Ok(Some(id).filter(|id| !id.is_zero())),
             (None, Err(e)) => {
                 Err(anyhow::Error::from(e).context(format!("failed to connect to {remote_name}")))
                     .map_err(|e| proxy.explain(e))
             }
             (None, Ok(())) => Ok(None),
-        }
+        };
+        login.finish(result)
     }
 
     /// Runs `fetch` with options that sign in to `url` and use its proxy.
@@ -1358,25 +1361,14 @@ impl GitRepo {
     ) -> Result<T> {
         let config = self.repo.config().ok();
         let proxy = Proxy::find(config.as_ref(), None, url)?;
+        let login = self.login();
         let mut callbacks = git2::RemoteCallbacks::new();
-        callbacks.credentials(|url, username, allowed| {
-            self.credentials_callback(url, username, allowed)
-        });
+        callbacks.credentials(|url, username, allowed| login.credentials(url, username, allowed));
         let mut options = git2::FetchOptions::new();
         options.remote_callbacks(callbacks);
         options.proxy_options(proxy.options());
-        fetch(options).map_err(|e| proxy.explain(e))
-    }
-
-    /// Supplies credentials for a fetch or push; see [`remote_credentials`].
-    fn credentials_callback(
-        &self,
-        url: &str,
-        username_from_url: Option<&str>,
-        allowed_types: git2::CredentialType,
-    ) -> std::result::Result<git2::Cred, git2::Error> {
-        let config = self.repo.config().ok();
-        remote_credentials(config.as_ref(), url, username_from_url, allowed_types)
+        let result = fetch(options).map_err(|e| proxy.explain(e));
+        login.finish(result)
     }
 
     /// The commit id `rev` resolves to, or `None` if it doesn't resolve
@@ -1971,10 +1963,11 @@ impl GitRepo {
         Ok(())
     }
 
-    /// This repository's own proxy setting (`http.proxy` in `.git/config`).
-    pub fn proxy(&self) -> Result<RepoProxy> {
+    /// This repository's own proxy setting (`http.proxy` in `.git/config`),
+    /// or the one of its `remote` alone (`remote.<name>.proxy`).
+    pub fn proxy(&self, remote: Option<&str>) -> Result<RepoProxy> {
         let config = self.local_config()?;
-        let (mode, url) = match optional(config.get_string(PROXY_KEY))? {
+        let (mode, url) = match optional(config.get_string(&self.proxy_key(remote)?))? {
             None => (ProxyMode::Inherit, None),
             Some(url) if url.is_empty() => (ProxyMode::None, None),
             Some(url) => (ProxyMode::Custom, Some(url)),
@@ -1982,15 +1975,24 @@ impl GitRepo {
         Ok(RepoProxy { mode, url })
     }
 
-    /// Changes this repository's own proxy setting. `url` is only used with
-    /// [`ProxyMode::Custom`].
-    pub fn set_proxy(&self, mode: ProxyMode, url: &str) -> Result<()> {
+    /// Changes this repository's own proxy setting, or the one of its
+    /// `remote` alone. `url` is only used with [`ProxyMode::Custom`].
+    pub fn set_proxy(&self, remote: Option<&str>, mode: ProxyMode, url: &str) -> Result<()> {
+        let key = self.proxy_key(remote)?;
         let value = match mode {
             ProxyMode::Inherit => None,
             ProxyMode::None => Some(String::new()),
             ProxyMode::Custom => Some(normalize_proxy_url(url)?),
         };
-        write_proxy(&mut self.local_config()?, value.as_deref())
+        write_proxy(&mut self.local_config()?, &key, value.as_deref())
+    }
+
+    fn proxy_key(&self, remote: Option<&str>) -> Result<String> {
+        let Some(name) = remote else {
+            return Ok(PROXY_KEY.to_string());
+        };
+        self.repo.find_remote(name)?;
+        Ok(format!("remote.{name}.proxy"))
     }
 
     /// The proxy to fetch from or `push` to `remote` with.
@@ -2000,7 +2002,7 @@ impl GitRepo {
         Proxy::find(config.as_ref(), remote.name(), url.unwrap_or_default())
     }
 
-    fn local_config(&self) -> Result<git2::Config> {
+    pub(crate) fn local_config(&self) -> Result<git2::Config> {
         Ok(self.repo.config()?.open_level(git2::ConfigLevel::Local)?)
     }
 }
@@ -2016,18 +2018,18 @@ pub fn global_proxy() -> Result<Option<String>> {
 pub fn set_global_proxy(url: &str) -> Result<()> {
     let mut config = git2::Config::open_default()?;
     if !url.trim().is_empty() {
-        return write_proxy(&mut config, Some(&normalize_proxy_url(url)?));
+        return write_proxy(&mut config, PROXY_KEY, Some(&normalize_proxy_url(url)?));
     }
-    write_proxy(&mut config, None)?;
+    write_proxy(&mut config, PROXY_KEY, None)?;
     if global_proxy()?.is_some() {
         // Still set by a lower level, e.g. the system config: override it.
-        write_proxy(&mut config, Some(""))?;
+        write_proxy(&mut config, PROXY_KEY, Some(""))?;
     }
     Ok(())
 }
 
 /// Turns a missing config key into `None`.
-fn optional<T>(result: std::result::Result<T, git2::Error>) -> Result<Option<T>> {
+pub(crate) fn optional<T>(result: std::result::Result<T, git2::Error>) -> Result<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),
         Err(e) if e.code() == git2::ErrorCode::NotFound => Ok(None),
@@ -2035,13 +2037,14 @@ fn optional<T>(result: std::result::Result<T, git2::Error>) -> Result<Option<T>>
     }
 }
 
-/// Replaces `http.proxy` in `config`, or removes it when `value` is `None`.
-fn write_proxy(config: &mut git2::Config, value: Option<&str>) -> Result<()> {
+/// Replaces the proxy setting `key` in `config`, or removes it when `value`
+/// is `None`.
+fn write_proxy(config: &mut git2::Config, key: &str, value: Option<&str>) -> Result<()> {
     // The key may be listed more than once, which `remove` and `set_str`
     // refuse.
-    optional(config.remove_multivar(PROXY_KEY, ".*"))?;
+    optional(config.remove_multivar(key, ".*"))?;
     if let Some(value) = value {
-        config.set_str(PROXY_KEY, value)?;
+        config.set_str(key, value)?;
     }
     Ok(())
 }
@@ -2127,6 +2130,7 @@ fn configured_proxy(
     }
 
     let (scheme, rest) = url.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
     if scheme != "http" && scheme != "https" {
         return None;
     }
@@ -2192,66 +2196,17 @@ pub fn set_global_identity(name: &str, email: &str) -> Result<()> {
     Ok(())
 }
 
-/// Supplies credentials for a remote operation (clone/fetch/push): an SSH
-/// key from a running ssh-agent for SSH remotes, the configured
-/// `credential.helper` for HTTPS remotes (e.g. Git Credential Manager,
-/// `osxkeychain`, `store`), or the platform's native default credentials
-/// (e.g. Windows SSPI) as a last resort.
-///
-/// `config` is the repository's config, or the global one for a clone.
-///
-/// On Windows, the helper process is spawned with `CREATE_NO_WINDOW` so it
-/// doesn't flash a console window (this app has none of its own).
-/// Elsewhere it goes through `git2::Cred::credential_helper` directly,
-/// which has no such issue.
-fn remote_credentials(
-    config: Option<&git2::Config>,
-    url: &str,
-    username_from_url: Option<&str>,
-    allowed_types: git2::CredentialType,
-) -> std::result::Result<git2::Cred, git2::Error> {
-    if allowed_types.contains(git2::CredentialType::SSH_KEY) {
-        if let Some(username) = username_from_url {
-            if let Ok(cred) = git2::Cred::ssh_key_from_agent(username) {
-                return Ok(cred);
-            }
-        }
-    }
-
-    if allowed_types.contains(git2::CredentialType::USER_PASS_PLAINTEXT) {
-        if let Some(config) = config {
-            #[cfg(windows)]
-            {
-                if let Some((username, password)) =
-                    windows_credential_helper(config, url, username_from_url)
-                {
-                    if let Ok(cred) = git2::Cred::userpass_plaintext(&username, &password) {
-                        return Ok(cred);
-                    }
-                }
-            }
-            #[cfg(not(windows))]
-            {
-                if let Ok(cred) = git2::Cred::credential_helper(config, url, username_from_url) {
-                    return Ok(cred);
-                }
-            }
-        }
-    }
-
-    git2::Cred::default()
-}
-
 /// Runs the configured `credential.helper` to obtain a
 /// username/password for an HTTPS remote, the same protocol `git` itself
 /// uses to talk to a helper (`<cmd> get`, `key=value` lines on stdin,
-/// `username=`/`password=` lines read back from stdout).
+/// `username=`/`password=` lines read back from stdout). Only for when
+/// `git credential` can't be run, see [`crate::credentials`].
 ///
 /// Unlike `git2::Cred::credential_helper`, the helper process is spawned
 /// with `CREATE_NO_WINDOW` so it doesn't flash a console window in this
 /// GUI app, which has no console of its own.
 #[cfg(windows)]
-fn windows_credential_helper(
+pub(crate) fn windows_credential_helper(
     config: &git2::Config,
     url: &str,
     username_from_url: Option<&str>,
@@ -3685,11 +3640,11 @@ mod tests {
     fn repo_proxy_modes_round_trip() {
         let dir = tempfile::tempdir().unwrap();
         let repo = GitRepo::init(dir.path()).unwrap();
-        assert_eq!(repo.proxy().unwrap().mode, ProxyMode::Inherit);
+        assert_eq!(repo.proxy(None).unwrap().mode, ProxyMode::Inherit);
 
-        repo.set_proxy(ProxyMode::Custom, " proxy.example:8080 ")
+        repo.set_proxy(None, ProxyMode::Custom, " proxy.example:8080 ")
             .unwrap();
-        let proxy = repo.proxy().unwrap();
+        let proxy = repo.proxy(None).unwrap();
         assert_eq!(proxy.mode, ProxyMode::Custom);
         assert_eq!(proxy.url.as_deref(), Some("http://proxy.example:8080"));
 
@@ -3702,16 +3657,19 @@ mod tests {
             ":8080",
             "a b",
         ] {
-            assert!(repo.set_proxy(ProxyMode::Custom, bad).is_err(), "{bad}");
+            assert!(
+                repo.set_proxy(None, ProxyMode::Custom, bad).is_err(),
+                "{bad}"
+            );
         }
-        assert_eq!(repo.proxy().unwrap(), proxy);
+        assert_eq!(repo.proxy(None).unwrap(), proxy);
 
-        repo.set_proxy(ProxyMode::None, "").unwrap();
-        assert_eq!(repo.proxy().unwrap().mode, ProxyMode::None);
+        repo.set_proxy(None, ProxyMode::None, "").unwrap();
+        assert_eq!(repo.proxy(None).unwrap().mode, ProxyMode::None);
 
-        repo.set_proxy(ProxyMode::Inherit, "").unwrap();
-        repo.set_proxy(ProxyMode::Inherit, "").unwrap();
-        assert_eq!(repo.proxy().unwrap().mode, ProxyMode::Inherit);
+        repo.set_proxy(None, ProxyMode::Inherit, "").unwrap();
+        repo.set_proxy(None, ProxyMode::Inherit, "").unwrap();
+        assert_eq!(repo.proxy(None).unwrap().mode, ProxyMode::Inherit);
     }
 
     #[test]
@@ -3734,7 +3692,7 @@ mod tests {
         let repo = GitRepo::init(dir.path()).unwrap();
         repo.add_remote("origin", "https://git.invalid/repo.git")
             .unwrap();
-        repo.set_proxy(ProxyMode::Custom, &address.to_string())
+        repo.set_proxy(None, ProxyMode::Custom, &address.to_string())
             .unwrap();
 
         assert!(repo.fetch_remote_for_branch("origin/main").is_err());
@@ -3743,6 +3701,56 @@ mod tests {
             request.starts_with("CONNECT git.invalid:443"),
             "unexpected request: {request}"
         );
+    }
+
+    #[test]
+    fn a_remote_can_have_its_own_proxy() {
+        /// The first bytes a client sends to `listener`.
+        fn first_bytes(listener: std::net::TcpListener) -> std::thread::JoinHandle<Vec<u8>> {
+            std::thread::spawn(move || {
+                use std::io::Read;
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut start = vec![0; 7];
+                stream.read_exact(&mut start).unwrap();
+                start
+            })
+        }
+        let listen = || {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            (listener, port)
+        };
+        let (server, server_port) = listen();
+        let (proxy, proxy_port) = listen();
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        repo.add_remote("direct", &format!("https://127.0.0.1:{server_port}/a"))
+            .unwrap();
+        repo.add_remote("proxied", "https://git.invalid/a").unwrap();
+        // Nothing listens there, so using it would fail.
+        repo.set_proxy(None, ProxyMode::Custom, "http://127.0.0.1:1")
+            .unwrap();
+        repo.set_proxy(Some("direct"), ProxyMode::None, "").unwrap();
+        let address = format!("127.0.0.1:{proxy_port}");
+        repo.set_proxy(Some("proxied"), ProxyMode::Custom, &address)
+            .unwrap();
+
+        let (server, proxy) = (first_bytes(server), first_bytes(proxy));
+        assert!(repo.fetch_remote_for_branch("direct/main").is_err());
+        assert!(repo.fetch_remote_for_branch("proxied/main").is_err());
+        // The start of a TLS connection.
+        assert_eq!(server.join().unwrap()[0], 0x16);
+        assert_eq!(proxy.join().unwrap(), b"CONNECT");
+
+        repo.rename_remote("proxied", "renamed").unwrap();
+        let own = repo.proxy(Some("renamed")).unwrap();
+        assert_eq!(own.url, Some(format!("http://{address}")));
+        repo.set_proxy(Some("renamed"), ProxyMode::Inherit, "")
+            .unwrap();
+        let own = repo.proxy(Some("renamed")).unwrap();
+        assert_eq!(own.mode, ProxyMode::Inherit);
+        assert_eq!(repo.proxy(None).unwrap().mode, ProxyMode::Custom);
+        assert!(repo.set_proxy(Some("x"), ProxyMode::None, "").is_err());
     }
 
     #[test]
@@ -3762,6 +3770,9 @@ mod tests {
             config.set_str(key, value).unwrap();
             assert_eq!(find(&config).as_deref(), Some(value));
         }
+        let url = "HTTPS://git.example/app.git";
+        let proxy = configured_proxy(Some(&config), None, url);
+        assert_eq!(proxy.as_deref(), Some("socks5://host"));
     }
 
     #[test]
@@ -3775,8 +3786,12 @@ mod tests {
         let repo = GitRepo::init(dir.path()).unwrap();
         repo.add_remote("origin", "https://git.invalid/repo.git")
             .unwrap();
-        repo.set_proxy(ProxyMode::Custom, &format!("socks5://127.0.0.1:{port}"))
-            .unwrap();
+        repo.set_proxy(
+            None,
+            ProxyMode::Custom,
+            &format!("socks5://127.0.0.1:{port}"),
+        )
+        .unwrap();
         let error = repo.fetch_remote_for_branch("origin/main").unwrap_err();
         assert!(
             error.to_string().starts_with("SOCKS proxy: cannot reach"),

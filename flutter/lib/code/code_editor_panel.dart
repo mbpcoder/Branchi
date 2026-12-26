@@ -122,6 +122,7 @@ class CodeEditorPanel extends StatefulWidget {
     this.repoRoot,
     this.rebasing = false,
     this.onOpenCommit,
+    this.onShowHistory,
   });
 
   final String? initialFilePath;
@@ -131,6 +132,9 @@ class CodeEditorPanel extends StatefulWidget {
 
   /// During a rebase the lower conflict block is the user's own commit.
   final bool rebasing;
+
+  /// Shows the commits that changed the file at a path.
+  final ValueChanged<String>? onShowHistory;
 
   /// Opens a commit (from the footer's blame) in the History view.
   final ValueChanged<BlameHunk>? onOpenCommit;
@@ -861,6 +865,9 @@ class CodeEditorPanelState extends State<CodeEditorPanel> {
               onOpenCommit: widget.onOpenCommit,
               languageLabel: fileTypeLabel,
               onPickLanguage: () => _pickLanguage(active),
+              onShowHistory: widget.onShowHistory == null
+                  ? null
+                  : () => widget.onShowHistory!(active.path),
             ),
         ],
       ),
@@ -876,8 +883,10 @@ class _EditorFooter extends StatelessWidget {
     required this.languageLabel,
     required this.onPickLanguage,
     this.onOpenCommit,
+    this.onShowHistory,
   });
 
+  final VoidCallback? onShowHistory;
   final _OpenFile file;
   final ValueChanged<BlameHunk>? onOpenCommit;
   final String? languageLabel;
@@ -915,6 +924,20 @@ class _EditorFooter extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 16),
+              if (onShowHistory != null) ...[
+                Tooltip(
+                  message: translate('history_show'),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(4),
+                    onTap: onShowHistory,
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(Icons.history, size: 14, color: c.muted),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+              ],
               Text(parts.join('  ·  '), style: style),
               if (languageLabel != null) ...[
                 Text('  ·  ', style: style),
