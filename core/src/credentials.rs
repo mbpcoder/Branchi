@@ -267,8 +267,39 @@ fn split_url(url: &str) -> Option<(String, Option<&str>, String, &str)> {
     (!host.is_empty()).then(|| (protocol, user, host.to_ascii_lowercase(), path))
 }
 
+/// Whether [`git`] can run without macOS offering to install it: without
+/// Apple's command line tools, `/usr/bin/git` only opens that dialog.
+#[cfg(target_os = "macos")]
+pub(crate) fn git_is_installed() -> bool {
+    static INSTALLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *INSTALLED.get_or_init(|| {
+        let path = login_path()
+            .map(Into::into)
+            .or_else(|| std::env::var_os("PATH"))
+            .unwrap_or_default();
+        let found = std::env::split_paths(&path)
+            .map(|folder| folder.join("git"))
+            .find(|git| git.is_file());
+        match found {
+            Some(git) if git == Path::new("/usr/bin/git") => Command::new("/usr/bin/xcode-select")
+                .arg("-p")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success()),
+            found => found.is_some(),
+        }
+    })
+}
+
+/// Elsewhere, running it just fails.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn git_is_installed() -> bool {
+    true
+}
+
 /// `git` as it's found in the user's terminal, without a console window.
-fn git(dir: &Path) -> Command {
+pub(crate) fn git(dir: &Path) -> Command {
     let mut command = Command::new("git");
     command.current_dir(dir);
     if let Some(path) = login_path() {

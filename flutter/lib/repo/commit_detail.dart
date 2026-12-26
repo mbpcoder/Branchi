@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../l10n/app_locale.dart';
 import '../theme/app_theme.dart';
+import 'changes/code_width.dart';
 import 'changes/image_diff_view.dart';
 import 'commit_list.dart' show formatCommitDate;
 import 'image_diff.dart';
@@ -37,10 +38,14 @@ class CommitDetail extends StatelessWidget {
     this.header,
     this.subheader,
     this.loadImages,
+    this.loadPatch,
   });
 
   /// Loads both sides of a changed image; null shows its patch instead.
   final Future<ImageDiff> Function(DiffFileEntry file)? loadImages;
+
+  /// Loads a patch that was left out of [diffFiles] for its size.
+  final Future<String> Function(DiffFileEntry file)? loadPatch;
 
   /// Between the header and the changed files.
   final Widget? subheader;
@@ -136,7 +141,12 @@ class CommitDetail extends StatelessWidget {
                 loadImages: loadImages == null
                     ? null
                     : () => loadImages!(selectedFile),
-                text: _PatchView(file: selectedFile),
+                text: switch (selectedFile.patch) {
+                  final patch? => _PatchView(patch: patch),
+                  null => _LoadedPatchView(
+                    load: () => loadPatch!(selectedFile),
+                  ),
+                },
               ),
             ),
           ),
@@ -726,10 +736,49 @@ List<_DiffLine> _parsePatch(String patch) {
   return lines;
 }
 
-class _PatchView extends StatefulWidget {
-  const _PatchView({required this.file});
+/// A patch that is loaded when it's shown.
+class _LoadedPatchView extends StatefulWidget {
+  const _LoadedPatchView({required this.load});
 
-  final DiffFileEntry file;
+  final Future<String> Function() load;
+
+  @override
+  State<_LoadedPatchView> createState() => _LoadedPatchViewState();
+}
+
+class _LoadedPatchViewState extends State<_LoadedPatchView> {
+  // Another file or commit gets a new state, see the key in CommitDetail.
+  late final Future<String> _patch = widget.load();
+
+  @override
+  Widget build(BuildContext context) {
+    final b = context.branchi;
+    return FutureBuilder(
+      future: _patch,
+      builder: (context, snapshot) => switch (snapshot) {
+        AsyncSnapshot(:final data?) => _PatchView(patch: data),
+        AsyncSnapshot(:final error?) => Center(
+          child: Text(
+            'Failed to load diff: $error',
+            style: TextStyle(color: b.del),
+          ),
+        ),
+        _ => Center(
+          child: SizedBox(
+            width: 18,
+            height: 18,
+            child: CircularProgressIndicator(strokeWidth: 2, color: b.muted),
+          ),
+        ),
+      },
+    );
+  }
+}
+
+class _PatchView extends StatefulWidget {
+  const _PatchView({required this.patch});
+
+  final String patch;
 
   @override
   State<_PatchView> createState() => _PatchViewState();
@@ -743,7 +792,7 @@ class _PatchViewState extends State<_PatchView> {
   final ScrollController _vertical = ScrollController();
   final ScrollController _horizontal = ScrollController();
   late List<_DiffLine> _lines;
-  late int _maxChars;
+  late int _columns;
 
   @override
   void initState() {
@@ -754,12 +803,12 @@ class _PatchViewState extends State<_PatchView> {
   @override
   void didUpdateWidget(covariant _PatchView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.file.patch != widget.file.patch) _parse();
+    if (oldWidget.patch != widget.patch) _parse();
   }
 
   void _parse() {
-    _lines = _parsePatch(widget.file.patch);
-    _maxChars = _lines.fold(0, (m, l) => math.max(m, l.text.length));
+    _lines = _parsePatch(widget.patch);
+    _columns = _lines.fold(0, (m, l) => math.max(m, codeColumns(l.text)));
   }
 
   @override
@@ -781,14 +830,10 @@ class _PatchViewState extends State<_PatchView> {
       );
     }
 
-    final painter = TextPainter(
-      text: TextSpan(text: 'M', style: codeStyle),
-      textDirection: TextDirection.ltr,
-      maxLines: 1,
-    )..layout();
-    final charWidth = painter.width;
-    painter.dispose();
-    final contentWidth = _numberWidth + _signWidth + _maxChars * charWidth + 24;
+    final contentWidth = _numberWidth +
+        _signWidth +
+        _columns * codeCharWidth(context, codeStyle) +
+        24;
 
     return Container(
       decoration: BoxDecoration(

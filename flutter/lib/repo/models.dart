@@ -388,7 +388,7 @@ class DiffFileEntry {
       status: _statusFromJson(json['status'] as String),
       additions: json['additions'] as int,
       deletions: json['deletions'] as int,
-      patch: json['patch'] as String,
+      patch: json['patch'] as String?,
     );
   }
 
@@ -396,7 +396,9 @@ class DiffFileEntry {
   final FileChangeStatus status;
   final int additions;
   final int deletions;
-  final String patch;
+
+  /// Null if it was left out of a large diff, see [GitActions.filePatch].
+  final String? patch;
 }
 
 /// A key pair in `~/.ssh`, as in the core's `SshKey`.

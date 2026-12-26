@@ -233,6 +233,29 @@ pub unsafe extern "C" fn branchi_commit_range_diff(
     result_to_json_c_string(result)
 }
 
+/// The patch of `file` in the diff of `oldest` through `newest`, for one
+/// that [`branchi_commit_diff`] or [`branchi_commit_range_diff`] left out.
+/// Returns `{"ok": "<patch>"}` or `{"error": "..."}`.
+///
+/// # Safety
+/// All four must be valid, NUL-terminated UTF-8 C strings that outlive the
+/// call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_commit_file_patch(
+    path: *const c_char,
+    oldest: *const c_char,
+    newest: *const c_char,
+    file: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let oldest = c_str_to_string(oldest);
+    let newest = c_str_to_string(newest);
+    let file = c_str_to_string(file);
+    let result =
+        GitRepo::open(&path).and_then(|repo| repo.commit_file_patch(&oldest, &newest, &file));
+    result_to_json_c_string(result)
+}
+
 /// Returns the Report section's commit data as a JSON string:
 /// `{"ok": CommitStatsReport}` or `{"error": "..."}`. `since`, `until`
 /// and `previous_since` are Unix seconds (see `GitRepo::commit_stats`).

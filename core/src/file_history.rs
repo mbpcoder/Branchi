@@ -242,7 +242,7 @@ impl GitRepo {
         if old_file.is_some() {
             diff.find_similar(Some(DiffFindOptions::new().renames(true)))?;
         }
-        Self::diff_to_file_entries(&diff)
+        Self::diff_to_file_entries(&diff, usize::MAX)
     }
 
     fn find_commit(&self, id: &str) -> Result<Commit<'_>> {

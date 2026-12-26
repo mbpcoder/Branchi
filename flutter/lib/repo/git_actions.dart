@@ -253,6 +253,21 @@ class GitActions {
         .toList();
   }
 
+  /// The patch of [file] in the diff of the commits [oldest] through
+  /// [newest], which is left out of [commitDiff] and [commitRangeDiff] when
+  /// they are large.
+  static Future<String> filePatch(
+    String path,
+    String file, {
+    required String oldest,
+    required String newest,
+  }) async {
+    final ffi = GitFfi.instanceOrNull;
+    if (ffi == null) throw StateError(_missingLibraryErrorWithPaths());
+
+    return Isolate.run(() => ffi.commitFilePatch(path, oldest, newest, file));
+  }
+
   /// Unified-diff patch of the uncommitted changes to [filePath]: staged
   /// (index vs HEAD) or unstaged (working tree vs index).
   static Future<String> workingDiff(
