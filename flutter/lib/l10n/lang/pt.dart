@@ -352,6 +352,8 @@ const Map<String, String> ptTranslations = {
   'stage_lines': 'Preparar linhas selecionadas ({count})',
   'unstage_lines': 'Remover linhas selecionadas do stage ({count})',
   'pick_lines_hint': 'Clique nos números para escolher linhas, Shift+clique para um intervalo',
+  'diff_side_by_side': 'Lado a lado, se houver espaço',
+  'diff_wrap_lines': 'Quebrar linhas longas',
   'commit_amend': 'Emendar commit…',
   'commit_undo': 'Desfazer commit',
   'commit_revert': 'Reverter commit',

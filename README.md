@@ -78,6 +78,8 @@ That is what Branchi is being built for.
 
 - The full history of any branch or tag, searchable by message, author or
   commit id, with file-by-file diffs
+- Text diffs in one column or side by side, with the changed words marked and
+  long lines wrapped if you like
 - Image diffs: the old and new picture side by side, with a swipe divider or
   as an onion skin
 - A commit graph that shows where branches split and merge
@@ -219,6 +221,12 @@ in one step. Right-click a file or folder to discard its changes, or use
 **Discard all** for everything unstaged. To stage part of a file, use
 **Stage hunk** in its diff, or click line numbers (Shift+click for a range).
 The **Files** view is a file tree with a built-in code editor.
+
+A diff marks the words that changed within a line. The two buttons above it
+put the old and new version **side by side** (where the panel is wide enough)
+and **wrap** long lines; both apply to every text diff, in Changes, History and
+stashes, and are remembered. Side by side, lines are picked and hunks staged the
+same way, and copying takes the text of the side you clicked.
 
 A changed image (PNG, JPEG, GIF, WebP, BMP, ICO) is shown before and after,
 **side by side**, with a **swipe** divider or as an **onion skin**, with its
