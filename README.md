@@ -101,7 +101,8 @@ That is what Branchi is being built for.
   each repository can use its own account
 - SSH through your own `ssh`, so `~/.ssh/config` and hardware keys work: create
   keys, choose one per host or repository, enter a passphrase once per session
-- HTTP, HTTPS or SOCKS5 proxy (e.g. `ssh -D`) for git, for all repositories or per repository
+- HTTP, HTTPS or SOCKS5 proxy (e.g. `ssh -D`) for git, for all repositories, one repository
+  or a single remote
 - Auto-pull branch watcher that keeps the current branch up to date
 - Tabs for several repositories, restored on the next launch
 - Update all repositories in a folder at once, safely

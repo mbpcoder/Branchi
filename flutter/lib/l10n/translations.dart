@@ -186,6 +186,11 @@ const Map<String, Map<String, String>> translations = {
     'proxy_mode_none': 'None',
     'proxy_inherit_url': 'Uses the proxy from Settings: {url}',
     'proxy_inherit_none': 'No proxy is set in Settings.',
+    'proxy_all_remotes': 'All remotes',
+    'proxy_mode_repository': 'Repository',
+    'proxy_repository_url': 'Uses the proxy of all remotes: {url}',
+    'proxy_repository_none': 'No proxy, as set for all remotes.',
+    'proxy_remote_none_hint': 'Connects directly, whatever is set for all remotes or in Settings.',
     'proxy_none_hint': 'Connects directly, even when a proxy is set in Settings.',
     // Remotes
     'git_remotes': 'Git remotes',
@@ -860,6 +865,11 @@ const Map<String, Map<String, String>> translations = {
     'proxy_mode_none': 'بدون',
     'proxy_inherit_url': 'يستخدم الوكيل المحدد في الإعدادات: {url}',
     'proxy_inherit_none': 'لم يُحدد وكيل في الإعدادات.',
+    'proxy_all_remotes': 'كل المستودعات البعيدة',
+    'proxy_mode_repository': 'المستودع',
+    'proxy_repository_url': 'يستخدم وكيل كل المستودعات البعيدة: {url}',
+    'proxy_repository_none': 'بدون وكيل، كما هو محدد لكل المستودعات البعيدة.',
+    'proxy_remote_none_hint': 'يتصل مباشرة، مهما كان المحدد لكل المستودعات البعيدة أو في الإعدادات.',
     'proxy_none_hint': 'يتصل مباشرة، حتى عند تحديد وكيل في الإعدادات.',
     // Remotes
     'git_remotes': 'مستودعات Git البعيدة',
@@ -1533,6 +1543,11 @@ const Map<String, Map<String, String>> translations = {
     'proxy_mode_none': 'بدون پروکسی',
     'proxy_inherit_url': 'از پروکسی تنظیمات استفاده می‌کند: {url}',
     'proxy_inherit_none': 'در تنظیمات پروکسی‌ای تعیین نشده است.',
+    'proxy_all_remotes': 'همهٔ ریموت‌ها',
+    'proxy_mode_repository': 'مخزن',
+    'proxy_repository_url': 'از پروکسی همهٔ ریموت‌ها استفاده می‌کند: {url}',
+    'proxy_repository_none': 'بدون پروکسی، همان‌طور که برای همهٔ ریموت‌ها تعیین شده است.',
+    'proxy_remote_none_hint': 'مستقیم وصل می‌شود، هر چه برای همهٔ ریموت‌ها یا در تنظیمات تعیین شده باشد.',
     'proxy_none_hint':
         'مستقیم وصل می‌شود، حتی اگر در تنظیمات پروکسی تعیین شده باشد.',
     // Remotes

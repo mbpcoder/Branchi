@@ -217,7 +217,20 @@ class _RemotesDialogState extends State<_RemotesDialog> {
                 ),
               ],
               const SizedBox(height: 24),
-              RepoProxyForm(repoPath: widget.repoPath),
+              if (remotes != null)
+                RepoProxyForm(
+                  key: ValueKey((
+                    'proxy',
+                    remotes.map((r) => '${r.name} ${r.url}').join('\n'),
+                  )),
+                  repoPath: widget.repoPath,
+                  remotes: [
+                    // Others don't use a proxy.
+                    for (final remote in remotes)
+                      if (remote.url.toLowerCase().startsWith('http'))
+                        remote.name,
+                  ],
+                ),
             ],
           ),
         ),

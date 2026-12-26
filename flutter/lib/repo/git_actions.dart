@@ -773,32 +773,36 @@ class GitActions {
         : GitActionResult.failure(error);
   }
 
-  /// The proxy setting of the repository at [path] itself.
-  static Future<RepoProxy> repoProxy(String path) async {
+  /// The proxy setting of the repository at [path] itself, or of its
+  /// [remote] alone.
+  static Future<RepoProxy> repoProxy(String path, {String? remote}) async {
     final ffi = GitFfi.instanceOrNull;
     if (ffi == null) throw StateError(_missingLibraryErrorWithPaths());
 
     return RepoProxy.fromJson(
-      await Isolate.run(() => ffi.repoProxyGet(path)),
+      await Isolate.run(() => ffi.repoProxyGet(path, remote ?? '')),
     );
   }
 
-  /// Changes the proxy setting of the repository at [path]. [url] is only
-  /// used with [RepoProxyMode.custom].
+  /// Changes the proxy setting of the repository at [path], or of its
+  /// [remote] alone. [url] is only used with [RepoProxyMode.custom].
   static Future<GitActionResult> setRepoProxy(
     String path,
     RepoProxyMode mode,
-    String url,
-  ) async {
+    String url, {
+    String? remote,
+  }) async {
     final ffi = GitFfi.instanceOrNull;
     if (ffi == null) return const GitActionResult.failure(_missingLibraryError);
 
     final error = await Isolate.run(
-      () => ffi.repoProxySet(path, mode.name, url),
+      () => ffi.repoProxySet(path, remote ?? '', mode.name, url),
     );
     // The address may hold a password, so it isn't logged.
     ActionLog.instance.record(
-      'set repository proxy (${mode.name})',
+      remote == null
+          ? 'set repository proxy (${mode.name})'
+          : 'set proxy of $remote (${mode.name})',
       success: error == null,
       detail: error,
     );

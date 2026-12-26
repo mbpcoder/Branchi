@@ -745,31 +745,41 @@ pub unsafe extern "C" fn branchi_global_proxy_set(url: *const c_char) -> *mut c_
     result_to_c_string(git::set_global_proxy(&url))
 }
 
-/// Returns the proxy setting of the repository at `path` itself:
-/// `{"ok": RepoProxy}` or `{"error": "..."}`.
+/// Returns the proxy setting of the repository at `path` itself, or of its
+/// `remote` alone if that isn't empty: `{"ok": RepoProxy}` or
+/// `{"error": "..."}`.
 ///
 /// # Safety
-/// `path` must be a valid, NUL-terminated UTF-8 C string that outlives the
-/// call.
+/// `path` and `remote` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
 #[no_mangle]
-pub unsafe extern "C" fn branchi_repo_proxy_get(path: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn branchi_repo_proxy_get(
+    path: *const c_char,
+    remote: *const c_char,
+) -> *mut c_char {
     let path = c_str_to_string(path);
-    result_to_json_c_string(GitRepo::open(&path).and_then(|repo| repo.proxy()))
+    let remote = c_str_to_string(remote);
+    let remote = Some(remote.as_str()).filter(|name| !name.is_empty());
+    result_to_json_c_string(GitRepo::open(&path).and_then(|repo| repo.proxy(remote)))
 }
 
-/// Changes the proxy setting of the repository at `path`. `mode` is
-/// `inherit`, `custom` or `none`; `url` is only used with `custom`.
+/// Changes the proxy setting of the repository at `path`, or of its `remote`
+/// alone if that isn't empty. `mode` is `inherit`, `custom` or `none`; `url`
+/// is only used with `custom`.
 ///
 /// # Safety
-/// `path`, `mode` and `url` must be valid, NUL-terminated UTF-8 C strings
-/// that outlive the call.
+/// All arguments must be valid, NUL-terminated UTF-8 C strings that outlive
+/// the call.
 #[no_mangle]
 pub unsafe extern "C" fn branchi_repo_proxy_set(
     path: *const c_char,
+    remote: *const c_char,
     mode: *const c_char,
     url: *const c_char,
 ) -> *mut c_char {
     let path = c_str_to_string(path);
+    let remote = c_str_to_string(remote);
+    let remote = Some(remote.as_str()).filter(|name| !name.is_empty());
     let mode = c_str_to_string(mode);
     let url = c_str_to_string(url);
     let result = match mode.as_str() {
@@ -778,7 +788,7 @@ pub unsafe extern "C" fn branchi_repo_proxy_set(
         "none" => Ok(ProxyMode::None),
         _ => Err(anyhow::anyhow!("unknown proxy mode: {mode}")),
     }
-    .and_then(|mode| GitRepo::open(&path)?.set_proxy(mode, &url));
+    .and_then(|mode| GitRepo::open(&path)?.set_proxy(remote, mode, &url));
     result_to_c_string(result)
 }
 

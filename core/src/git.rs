@@ -1963,10 +1963,11 @@ impl GitRepo {
         Ok(())
     }
 
-    /// This repository's own proxy setting (`http.proxy` in `.git/config`).
-    pub fn proxy(&self) -> Result<RepoProxy> {
+    /// This repository's own proxy setting (`http.proxy` in `.git/config`),
+    /// or the one of its `remote` alone (`remote.<name>.proxy`).
+    pub fn proxy(&self, remote: Option<&str>) -> Result<RepoProxy> {
         let config = self.local_config()?;
-        let (mode, url) = match optional(config.get_string(PROXY_KEY))? {
+        let (mode, url) = match optional(config.get_string(&self.proxy_key(remote)?))? {
             None => (ProxyMode::Inherit, None),
             Some(url) if url.is_empty() => (ProxyMode::None, None),
             Some(url) => (ProxyMode::Custom, Some(url)),
@@ -1974,15 +1975,24 @@ impl GitRepo {
         Ok(RepoProxy { mode, url })
     }
 
-    /// Changes this repository's own proxy setting. `url` is only used with
-    /// [`ProxyMode::Custom`].
-    pub fn set_proxy(&self, mode: ProxyMode, url: &str) -> Result<()> {
+    /// Changes this repository's own proxy setting, or the one of its
+    /// `remote` alone. `url` is only used with [`ProxyMode::Custom`].
+    pub fn set_proxy(&self, remote: Option<&str>, mode: ProxyMode, url: &str) -> Result<()> {
+        let key = self.proxy_key(remote)?;
         let value = match mode {
             ProxyMode::Inherit => None,
             ProxyMode::None => Some(String::new()),
             ProxyMode::Custom => Some(normalize_proxy_url(url)?),
         };
-        write_proxy(&mut self.local_config()?, value.as_deref())
+        write_proxy(&mut self.local_config()?, &key, value.as_deref())
+    }
+
+    fn proxy_key(&self, remote: Option<&str>) -> Result<String> {
+        let Some(name) = remote else {
+            return Ok(PROXY_KEY.to_string());
+        };
+        self.repo.find_remote(name)?;
+        Ok(format!("remote.{name}.proxy"))
     }
 
     /// The proxy to fetch from or `push` to `remote` with.
@@ -2008,12 +2018,12 @@ pub fn global_proxy() -> Result<Option<String>> {
 pub fn set_global_proxy(url: &str) -> Result<()> {
     let mut config = git2::Config::open_default()?;
     if !url.trim().is_empty() {
-        return write_proxy(&mut config, Some(&normalize_proxy_url(url)?));
+        return write_proxy(&mut config, PROXY_KEY, Some(&normalize_proxy_url(url)?));
     }
-    write_proxy(&mut config, None)?;
+    write_proxy(&mut config, PROXY_KEY, None)?;
     if global_proxy()?.is_some() {
         // Still set by a lower level, e.g. the system config: override it.
-        write_proxy(&mut config, Some(""))?;
+        write_proxy(&mut config, PROXY_KEY, Some(""))?;
     }
     Ok(())
 }
@@ -2027,13 +2037,14 @@ pub(crate) fn optional<T>(result: std::result::Result<T, git2::Error>) -> Result
     }
 }
 
-/// Replaces `http.proxy` in `config`, or removes it when `value` is `None`.
-fn write_proxy(config: &mut git2::Config, value: Option<&str>) -> Result<()> {
+/// Replaces the proxy setting `key` in `config`, or removes it when `value`
+/// is `None`.
+fn write_proxy(config: &mut git2::Config, key: &str, value: Option<&str>) -> Result<()> {
     // The key may be listed more than once, which `remove` and `set_str`
     // refuse.
-    optional(config.remove_multivar(PROXY_KEY, ".*"))?;
+    optional(config.remove_multivar(key, ".*"))?;
     if let Some(value) = value {
-        config.set_str(PROXY_KEY, value)?;
+        config.set_str(key, value)?;
     }
     Ok(())
 }
@@ -3629,11 +3640,11 @@ mod tests {
     fn repo_proxy_modes_round_trip() {
         let dir = tempfile::tempdir().unwrap();
         let repo = GitRepo::init(dir.path()).unwrap();
-        assert_eq!(repo.proxy().unwrap().mode, ProxyMode::Inherit);
+        assert_eq!(repo.proxy(None).unwrap().mode, ProxyMode::Inherit);
 
-        repo.set_proxy(ProxyMode::Custom, " proxy.example:8080 ")
+        repo.set_proxy(None, ProxyMode::Custom, " proxy.example:8080 ")
             .unwrap();
-        let proxy = repo.proxy().unwrap();
+        let proxy = repo.proxy(None).unwrap();
         assert_eq!(proxy.mode, ProxyMode::Custom);
         assert_eq!(proxy.url.as_deref(), Some("http://proxy.example:8080"));
 
@@ -3646,16 +3657,19 @@ mod tests {
             ":8080",
             "a b",
         ] {
-            assert!(repo.set_proxy(ProxyMode::Custom, bad).is_err(), "{bad}");
+            assert!(
+                repo.set_proxy(None, ProxyMode::Custom, bad).is_err(),
+                "{bad}"
+            );
         }
-        assert_eq!(repo.proxy().unwrap(), proxy);
+        assert_eq!(repo.proxy(None).unwrap(), proxy);
 
-        repo.set_proxy(ProxyMode::None, "").unwrap();
-        assert_eq!(repo.proxy().unwrap().mode, ProxyMode::None);
+        repo.set_proxy(None, ProxyMode::None, "").unwrap();
+        assert_eq!(repo.proxy(None).unwrap().mode, ProxyMode::None);
 
-        repo.set_proxy(ProxyMode::Inherit, "").unwrap();
-        repo.set_proxy(ProxyMode::Inherit, "").unwrap();
-        assert_eq!(repo.proxy().unwrap().mode, ProxyMode::Inherit);
+        repo.set_proxy(None, ProxyMode::Inherit, "").unwrap();
+        repo.set_proxy(None, ProxyMode::Inherit, "").unwrap();
+        assert_eq!(repo.proxy(None).unwrap().mode, ProxyMode::Inherit);
     }
 
     #[test]
@@ -3678,7 +3692,7 @@ mod tests {
         let repo = GitRepo::init(dir.path()).unwrap();
         repo.add_remote("origin", "https://git.invalid/repo.git")
             .unwrap();
-        repo.set_proxy(ProxyMode::Custom, &address.to_string())
+        repo.set_proxy(None, ProxyMode::Custom, &address.to_string())
             .unwrap();
 
         assert!(repo.fetch_remote_for_branch("origin/main").is_err());
@@ -3687,6 +3701,56 @@ mod tests {
             request.starts_with("CONNECT git.invalid:443"),
             "unexpected request: {request}"
         );
+    }
+
+    #[test]
+    fn a_remote_can_have_its_own_proxy() {
+        /// The first bytes a client sends to `listener`.
+        fn first_bytes(listener: std::net::TcpListener) -> std::thread::JoinHandle<Vec<u8>> {
+            std::thread::spawn(move || {
+                use std::io::Read;
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut start = vec![0; 7];
+                stream.read_exact(&mut start).unwrap();
+                start
+            })
+        }
+        let listen = || {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            (listener, port)
+        };
+        let (server, server_port) = listen();
+        let (proxy, proxy_port) = listen();
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        repo.add_remote("direct", &format!("https://127.0.0.1:{server_port}/a"))
+            .unwrap();
+        repo.add_remote("proxied", "https://git.invalid/a").unwrap();
+        // Nothing listens there, so using it would fail.
+        repo.set_proxy(None, ProxyMode::Custom, "http://127.0.0.1:1")
+            .unwrap();
+        repo.set_proxy(Some("direct"), ProxyMode::None, "").unwrap();
+        let address = format!("127.0.0.1:{proxy_port}");
+        repo.set_proxy(Some("proxied"), ProxyMode::Custom, &address)
+            .unwrap();
+
+        let (server, proxy) = (first_bytes(server), first_bytes(proxy));
+        assert!(repo.fetch_remote_for_branch("direct/main").is_err());
+        assert!(repo.fetch_remote_for_branch("proxied/main").is_err());
+        // The start of a TLS connection.
+        assert_eq!(server.join().unwrap()[0], 0x16);
+        assert_eq!(proxy.join().unwrap(), b"CONNECT");
+
+        repo.rename_remote("proxied", "renamed").unwrap();
+        let own = repo.proxy(Some("renamed")).unwrap();
+        assert_eq!(own.url, Some(format!("http://{address}")));
+        repo.set_proxy(Some("renamed"), ProxyMode::Inherit, "")
+            .unwrap();
+        let own = repo.proxy(Some("renamed")).unwrap();
+        assert_eq!(own.mode, ProxyMode::Inherit);
+        assert_eq!(repo.proxy(None).unwrap().mode, ProxyMode::Custom);
+        assert!(repo.set_proxy(Some("x"), ProxyMode::None, "").is_err());
     }
 
     #[test]
@@ -3722,8 +3786,12 @@ mod tests {
         let repo = GitRepo::init(dir.path()).unwrap();
         repo.add_remote("origin", "https://git.invalid/repo.git")
             .unwrap();
-        repo.set_proxy(ProxyMode::Custom, &format!("socks5://127.0.0.1:{port}"))
-            .unwrap();
+        repo.set_proxy(
+            None,
+            ProxyMode::Custom,
+            &format!("socks5://127.0.0.1:{port}"),
+        )
+        .unwrap();
         let error = repo.fetch_remote_for_branch("origin/main").unwrap_err();
         assert!(
             error.to_string().starts_with("SOCKS proxy: cannot reach"),

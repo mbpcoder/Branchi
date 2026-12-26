@@ -503,9 +503,9 @@ class GitFfi {
         _globalProxySet =
             lib.lookupFunction<_Str1, _Str1>('branchi_global_proxy_set'),
         _repoProxyGet =
-            lib.lookupFunction<_Str1, _Str1>('branchi_repo_proxy_get'),
+            lib.lookupFunction<_Str2, _Str2>('branchi_repo_proxy_get'),
         _repoProxySet =
-            lib.lookupFunction<_Str3, _Str3>('branchi_repo_proxy_set'),
+            lib.lookupFunction<_Str4, _Str4>('branchi_repo_proxy_set'),
         _blame = lib.lookupFunction<_BlameNative, _BlameDart>('branchi_blame'),
         _gcmStatus = lib.lookupFunction<_GlobalConfigGetNative,
             _GlobalConfigGetDart>('branchi_gcm_status'),
@@ -666,8 +666,8 @@ class GitFfi {
   final _Str2 _ignored;
   final _GlobalConfigGetDart _globalProxyGet;
   final _Str1 _globalProxySet;
-  final _Str1 _repoProxyGet;
-  final _Str3 _repoProxySet;
+  final _Str2 _repoProxyGet;
+  final _Str4 _repoProxySet;
   final _GlobalConfigGetDart _gcmStatus;
   final _GlobalConfigGetDart _credentialHosts;
   final _Str2 _credentialHostSet;
@@ -1587,16 +1587,19 @@ class GitFfi {
   String? globalProxySet(String url) =>
       _withStrings([url], (p) => _consumeError(_globalProxySet(p[0])));
 
-  /// The repository's own proxy setting, as a raw decoded JSON map
+  /// The repository's own proxy setting, or the one of [remote] if not empty, as a raw decoded JSON map
   /// (`mode`/`url`). Throws a [GitFfiException] on failure.
-  Map<String, dynamic> repoProxyGet(String path) =>
-      _withStrings([path], (p) => _consumeJsonMap(_repoProxyGet(p[0])));
+  Map<String, dynamic> repoProxyGet(String path, String remote) => _withStrings(
+        [path, remote],
+        (p) => _consumeJsonMap(_repoProxyGet(p[0], p[1])),
+      );
 
-  /// Changes the repository's own proxy setting. Returns null on success,
+  /// Changes the setting that [repoProxyGet] returns. Returns null on success,
   /// or an error message on failure.
-  String? repoProxySet(String path, String mode, String url) => _withStrings(
-        [path, mode, url],
-        (p) => _consumeError(_repoProxySet(p[0], p[1], p[2])),
+  String? repoProxySet(String path, String remote, String mode, String url) =>
+      _withStrings(
+        [path, remote, mode, url],
+        (p) => _consumeError(_repoProxySet(p[0], p[1], p[2], p[3])),
       );
 
   /// The exception for an `{"error": ..., "hook": ...}` response.
