@@ -8,6 +8,7 @@ import 'app.dart';
 import 'l10n/app_calendar.dart';
 import 'l10n/app_locale.dart';
 import 'logs/file_logger.dart';
+import 'repo/ssh_prompt.dart';
 import 'settings/shell_preferences.dart';
 import 'settings/watcher_preferences.dart';
 import 'theme/app_theme.dart';
@@ -45,6 +46,7 @@ Future<void> main() async {
     await UpdateService.load();
     // Applies "remove deleted remote branches" to the core before any fetch.
     await WatcherPreferences.ensureLoaded();
+    showSshPrompts(navigatorKey);
     runApp(const BranchiApp());
     unawaited(UpdateService.checkOnStartup());
   }, (error, stack) {

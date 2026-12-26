@@ -15,6 +15,7 @@ import 'proxy_section.dart';
 import '../shortcuts/app_shortcuts.dart';
 import 'settings_route.dart';
 import 'settings_widgets.dart';
+import 'ssh_section.dart';
 import 'shell_preferences.dart';
 import '../update/update_settings_section.dart';
 
@@ -315,6 +316,8 @@ class _SettingsPageState extends State<SettingsPage> {
         _gitIdentity(),
         divider,
         const CredentialsSection(),
+        divider,
+        const SshSection(),
         divider,
         const ProxySection(),
         divider,

@@ -894,6 +894,70 @@ class GitActions {
         () => ffi.repoAccountSet(path, host, account),
   );
 
+  /// The key pairs in `~/.ssh`.
+  static Future<List<SshKey>> sshKeys() async {
+    final ffi = GitFfi.instanceOrNull;
+    if (ffi == null) throw StateError(_missingLibraryErrorWithPaths());
+
+    final raw = await Isolate.run(() => ffi.sshKeys());
+    return [
+      for (final key in raw) SshKey.fromJson(key as Map<String, dynamic>),
+    ];
+  }
+
+  /// Creates a key pair in `~/.ssh`; [kind] is `ed25519` or `rsa`.
+  static Future<GitActionResult> createSshKey({
+    required String name,
+    required String kind,
+    required String comment,
+    required String passphrase,
+  }) => _credentialAction('create SSH key $name', (ffi) {
+    return () {
+      try {
+        ffi.sshCreateKey(name, kind, comment, passphrase);
+        return null;
+      } catch (e) {
+        return e.toString();
+      }
+    };
+  });
+
+  /// The hosts with a key of their own in `~/.ssh/config`.
+  static Future<List<SshHostKey>> sshHostKeys() async {
+    final ffi = GitFfi.instanceOrNull;
+    if (ffi == null) throw StateError(_missingLibraryErrorWithPaths());
+
+    final raw = await Isolate.run(() => ffi.sshHostKeys());
+    return [
+      for (final host in raw)
+        SshHostKey.fromJson(host as Map<String, dynamic>),
+    ];
+  }
+
+  /// Has [host] use the key at [path], or the default ones.
+  static Future<GitActionResult> setSshHostKey(String host, String? path) =>
+      _credentialAction(
+        'set SSH key for $host',
+        (ffi) =>
+            () => ffi.sshSetHostKey(host, path ?? ''),
+      );
+
+  /// The key the repository at [path] uses for SSH.
+  static Future<RepoSshKey> repoSshKey(String path) async {
+    final ffi = GitFfi.instanceOrNull;
+    if (ffi == null) throw StateError(_missingLibraryErrorWithPaths());
+
+    return RepoSshKey.fromJson(await Isolate.run(() => ffi.repoSshKey(path)));
+  }
+
+  /// Has the repository at [path] use the key at [keyPath], or the default.
+  static Future<GitActionResult> setRepoSshKey(String path, String? keyPath) =>
+      _credentialAction(
+        'set repository SSH key',
+        (ffi) =>
+            () => ffi.repoSshKeySet(path, keyPath ?? ''),
+      );
+
   /// Runs what [prepare] returns in an isolate; it returns an error or null.
   static Future<GitActionResult> _credentialAction(
     String name,

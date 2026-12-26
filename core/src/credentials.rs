@@ -9,6 +9,7 @@
 
 use crate::git::{optional, GitRepo};
 use crate::hooks::login_path;
+use crate::ssh;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -66,6 +67,7 @@ pub(crate) struct Login {
     dir: PathBuf,
     config: Option<git2::Config>,
     interactive: bool,
+    ssh: ssh::Session,
     state: RefCell<LoginState>,
 }
 
@@ -82,13 +84,15 @@ impl Login {
     pub(crate) fn new(dir: &Path, config: Option<git2::Config>, interactive: bool) -> Self {
         Self {
             dir: dir.to_path_buf(),
+            ssh: ssh::Session::new(dir, config.as_ref(), interactive),
             config,
             interactive,
             state: RefCell::default(),
         }
     }
 
-    /// Supplies an SSH key from a running ssh-agent for SSH remotes, a login
+    /// Supplies an SSH key from a running ssh-agent for SSH remotes (only
+    /// asked for without [`ssh`], which signs in by itself), a login
     /// from git's credential helpers for HTTPS ones, or the platform's
     /// default credentials (e.g. Windows SSPI) as a last resort.
     pub(crate) fn credentials(
@@ -178,7 +182,7 @@ impl Login {
                 }
                 Ok(value)
             }
-            Err(e) => Err(match state.error.take() {
+            Err(e) => Err(match state.error.take().or(self.ssh.take_error()) {
                 Some(error) => e.context(error),
                 None => e,
             }),

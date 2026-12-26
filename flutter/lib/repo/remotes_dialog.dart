@@ -7,6 +7,7 @@ import 'git_actions.dart';
 import 'models.dart';
 import 'repo_accounts_form.dart';
 import 'repo_proxy_form.dart';
+import 'repo_ssh_form.dart';
 
 /// The repository's git config: its remotes, with actions to add, edit
 /// (change URL) and remove them, its accounts and its proxy. Opened from the gear icon in
@@ -204,12 +205,17 @@ class _RemotesDialogState extends State<_RemotesDialog> {
                 ),
                 child: _remoteList(b, remotes),
               ),
-              if (remotes != null)
+              if (remotes != null) ...[
                 RepoAccountsForm(
                   // Starts over when the remotes change.
                   key: ValueKey(remotes.map((r) => r.url).join('\n')),
                   repoPath: widget.repoPath,
                 ),
+                RepoSshForm(
+                  key: ValueKey(('ssh', remotes.map((r) => r.url).join('\n'))),
+                  repoPath: widget.repoPath,
+                ),
+              ],
               const SizedBox(height: 24),
               RepoProxyForm(repoPath: widget.repoPath),
             ],

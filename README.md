@@ -99,6 +99,8 @@ That is what Branchi is being built for.
 - Browser login for GitHub and GitLab, self-hosted servers included, through
   [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager);
   each repository can use its own account
+- SSH through your own `ssh`, so `~/.ssh/config` and hardware keys work: create
+  keys, choose one per host or repository, enter a passphrase once per session
 - HTTP, HTTPS or SOCKS5 proxy (e.g. `ssh -D`) for git, for all repositories or per repository
 - Auto-pull branch watcher that keeps the current branch up to date
 - Tabs for several repositories, restored on the next launch

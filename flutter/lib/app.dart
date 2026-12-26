@@ -6,6 +6,9 @@ import 'l10n/translations.dart';
 import 'theme/app_theme.dart';
 import 'welcome/welcome_screen.dart';
 
+/// For dialogs that no widget asks for.
+final navigatorKey = GlobalKey<NavigatorState>();
+
 class BranchiApp extends StatelessWidget {
   const BranchiApp({super.key});
 
@@ -21,6 +24,7 @@ class BranchiApp extends StatelessWidget {
               valueListenable: AppTheme.accent,
               builder: (context, accent, _) {
                 return MaterialApp(
+                  navigatorKey: navigatorKey,
                   title: 'Branchi',
                   debugShowCheckedModeBanner: false,
                   locale: Locale(languageCode),

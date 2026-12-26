@@ -361,3 +361,67 @@ class DiffFileEntry {
   final int deletions;
   final String patch;
 }
+
+/// A key pair in `~/.ssh`, as in the core's `SshKey`.
+class SshKey {
+  const SshKey({
+    required this.path,
+    required this.kind,
+    required this.fingerprint,
+    required this.comment,
+    required this.publicKey,
+  });
+
+  factory SshKey.fromJson(Map<String, dynamic> json) => SshKey(
+    path: json['path'] as String,
+    kind: json['kind'] as String,
+    fingerprint: json['fingerprint'] as String,
+    comment: json['comment'] as String,
+    publicKey: json['public_key'] as String,
+  );
+
+  /// Of the private key, with `/` on every platform.
+  final String path;
+  final String kind;
+  final String fingerprint;
+  final String comment;
+
+  /// The line to add to a server.
+  final String publicKey;
+
+  String get name => path.substring(path.lastIndexOf('/') + 1);
+}
+
+/// A host with a key of its own, as in the core's `HostKey`.
+class SshHostKey {
+  const SshHostKey({required this.host, required this.path});
+
+  factory SshHostKey.fromJson(Map<String, dynamic> json) => SshHostKey(
+    host: json['host'] as String,
+    path: json['path'] as String,
+  );
+
+  final String host;
+  final String path;
+}
+
+/// The key a repository uses for SSH, as in the core's `RepoSshKey`.
+class RepoSshKey {
+  const RepoSshKey({this.path, this.command, required this.hasSshRemote});
+
+  factory RepoSshKey.fromJson(Map<String, dynamic> json) => RepoSshKey(
+    path: json['path'] as String?,
+    command: json['command'] as String?,
+    hasSshRemote: json['has_ssh_remote'] as bool,
+  );
+
+  /// Its own key, if it has one.
+  final String? path;
+
+  /// A `core.sshCommand` that does more than choose a key.
+  final String? command;
+  final bool hasSshRemote;
+
+  /// Whether there is anything to choose.
+  bool get isShown => hasSshRemote || path != null || command != null;
+}

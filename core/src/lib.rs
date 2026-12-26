@@ -19,6 +19,7 @@ pub mod logging;
 pub mod merge;
 pub mod rewrite;
 mod socks;
+pub mod ssh;
 pub mod stash;
 pub mod submodules;
 pub mod tags;

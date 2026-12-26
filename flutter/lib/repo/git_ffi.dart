@@ -309,6 +309,8 @@ typedef _RemoveRemoteDart = Pointer<Utf8> Function(
   Pointer<Utf8> name,
 );
 
+typedef _SshPromptNative = Void Function(Uint64 id, Pointer<Utf8> prompt);
+
 typedef _GlobalConfigGetNative = Pointer<Utf8> Function();
 typedef _GlobalConfigGetDart = Pointer<Utf8> Function();
 
@@ -519,6 +521,24 @@ class GitFfi {
             lib.lookupFunction<_Str1, _Str1>('branchi_repo_accounts'),
         _repoAccountSet =
             lib.lookupFunction<_Str3, _Str3>('branchi_repo_account_set'),
+        _setSshPromptHandler = lib.lookupFunction<
+            Void Function(Pointer<NativeFunction<_SshPromptNative>>),
+            void Function(Pointer<NativeFunction<_SshPromptNative>>)>(
+          'branchi_set_ssh_prompt_handler',
+        ),
+        _sshAnswer = lib.lookupFunction<Void Function(Uint64, Pointer<Utf8>),
+            void Function(int, Pointer<Utf8>)>('branchi_ssh_answer'),
+        _sshKeys = lib.lookupFunction<_GlobalConfigGetNative,
+            _GlobalConfigGetDart>('branchi_ssh_keys'),
+        _sshCreateKey =
+            lib.lookupFunction<_Str4, _Str4>('branchi_ssh_create_key'),
+        _sshHostKeys = lib.lookupFunction<_GlobalConfigGetNative,
+            _GlobalConfigGetDart>('branchi_ssh_host_keys'),
+        _sshSetHostKey =
+            lib.lookupFunction<_Str2, _Str2>('branchi_ssh_set_host_key'),
+        _repoSshKey = lib.lookupFunction<_Str1, _Str1>('branchi_repo_ssh_key'),
+        _repoSshKeySet =
+            lib.lookupFunction<_Str2, _Str2>('branchi_repo_ssh_key_set'),
         _mergePreview = lib.lookupFunction<_Str2, _Str2>(
           'branchi_merge_preview',
         ),
@@ -656,6 +676,15 @@ class GitFfi {
   final _Str2 _signOut;
   final _Str1 _repoAccounts;
   final _Str3 _repoAccountSet;
+  final void Function(Pointer<NativeFunction<_SshPromptNative>>)
+      _setSshPromptHandler;
+  final void Function(int, Pointer<Utf8>) _sshAnswer;
+  final _GlobalConfigGetDart _sshKeys;
+  final _Str4 _sshCreateKey;
+  final _GlobalConfigGetDart _sshHostKeys;
+  final _Str2 _sshSetHostKey;
+  final _Str1 _repoSshKey;
+  final _Str2 _repoSshKeySet;
   final _MoveToTrashDart _moveToTrash;
   final _FindFilesDart _findFiles;
   final _SearchContentDart _searchContent;
@@ -1491,6 +1520,62 @@ class GitFfi {
       _withStrings(
         [path, host, account],
         (p) => _consumeError(_repoAccountSet(p[0], p[1], p[2])),
+      );
+
+  /// Has [show] called with each question of ssh, as raw decoded JSON.
+  /// [sshAnswer] must follow for its id. Call once, on the main isolate.
+  void onSshPrompt(void Function(int id, Map<String, dynamic> prompt) show) {
+    final callable = NativeCallable<_SshPromptNative>.listener(
+      (int id, Pointer<Utf8> prompt) => show(id, _consumeJsonMap(prompt)),
+    );
+    // Never closed: ssh may ask as long as the app runs.
+    _setSshPromptHandler(callable.nativeFunction);
+  }
+
+  /// Answers the question [id] of ssh; null cancels the connection.
+  void sshAnswer(int id, String? answer) {
+    if (answer == null) return _sshAnswer(id, nullptr);
+    _withStrings([answer], (p) => _sshAnswer(id, p[0]));
+  }
+
+  /// The key pairs in `~/.ssh`, as raw decoded JSON. Throws a
+  /// [GitFfiException] on failure.
+  List<dynamic> sshKeys() => _consumeJsonList(_sshKeys());
+
+  /// Creates a key pair in `~/.ssh`. Throws a [GitFfiException] on failure.
+  void sshCreateKey(
+    String name,
+    String kind,
+    String comment,
+    String passphrase,
+  ) =>
+      _withStrings(
+        [name, kind, comment, passphrase],
+        (p) => _consumeJsonMap(_sshCreateKey(p[0], p[1], p[2], p[3])),
+      );
+
+  /// The hosts with a key of their own, as raw decoded JSON. Throws a
+  /// [GitFfiException] on failure.
+  List<dynamic> sshHostKeys() => _consumeJsonList(_sshHostKeys());
+
+  /// Has [host] use the key file [key]; an empty one removes its key.
+  /// Returns null on success, or an error message on failure.
+  String? sshSetHostKey(String host, String key) => _withStrings(
+        [host, key],
+        (p) => _consumeError(_sshSetHostKey(p[0], p[1])),
+      );
+
+  /// The key the repository at [path] uses, as raw decoded JSON. Throws a
+  /// [GitFfiException] on failure.
+  Map<String, dynamic> repoSshKey(String path) =>
+      _withStrings([path], (p) => _consumeJsonMap(_repoSshKey(p[0])));
+
+  /// Has the repository at [path] use the key file [key]; an empty one goes
+  /// back to the default. Returns null on success, or an error message on
+  /// failure.
+  String? repoSshKeySet(String path, String key) => _withStrings(
+        [path, key],
+        (p) => _consumeError(_repoSshKeySet(p[0], p[1])),
       );
 
   /// The proxy from git's global config, as a raw decoded JSON map (`url`

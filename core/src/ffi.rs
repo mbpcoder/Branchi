@@ -9,6 +9,7 @@
 
 use crate::credentials;
 use crate::git::{self, GitRepo, ProxyMode};
+use crate::ssh;
 use serde::Serialize;
 use std::ffi::{c_char, CStr, CString};
 use std::path::Path;
@@ -835,6 +836,105 @@ pub unsafe extern "C" fn branchi_repo_account_set(
     let host = c_str_to_string(host);
     let account = c_str_to_string(account);
     result_to_c_string(GitRepo::open(&path).and_then(|repo| repo.set_account(&host, &account)))
+}
+
+/// Has `show` called with an id and a `ssh::Prompt` as JSON whenever ssh asks
+/// something, from any thread. It must return at once, free the string with
+/// [`branchi_free_string`], and have [`branchi_ssh_answer`] called later.
+#[no_mangle]
+pub extern "C" fn branchi_set_ssh_prompt_handler(show: extern "C" fn(u64, *mut c_char)) {
+    ssh::set_prompt_handler(move |id, prompt| {
+        show(id, result_to_json_c_string(Ok(prompt)));
+    });
+}
+
+/// Answers the prompt `id`; a null `answer` cancels it.
+///
+/// # Safety
+/// `answer` must be a valid, NUL-terminated UTF-8 C string that outlives the
+/// call, or null.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_ssh_answer(id: u64, answer: *const c_char) {
+    ssh::answer(id, (!answer.is_null()).then(|| c_str_to_string(answer)));
+}
+
+/// Returns the key pairs in `~/.ssh`: `{"ok": [SshKey, ...]}` or
+/// `{"error": "..."}`.
+#[no_mangle]
+pub extern "C" fn branchi_ssh_keys() -> *mut c_char {
+    result_to_json_c_string(ssh::keys())
+}
+
+/// Creates a key pair in `~/.ssh`, see [`ssh::create_key`]:
+/// `{"ok": SshKey}` or `{"error": "..."}`.
+///
+/// # Safety
+/// All arguments must be valid, NUL-terminated UTF-8 C strings that outlive
+/// the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_ssh_create_key(
+    name: *const c_char,
+    kind: *const c_char,
+    comment: *const c_char,
+    passphrase: *const c_char,
+) -> *mut c_char {
+    result_to_json_c_string(ssh::create_key(
+        &c_str_to_string(name),
+        &c_str_to_string(kind),
+        &c_str_to_string(comment),
+        &c_str_to_string(passphrase),
+    ))
+}
+
+/// Returns the hosts with a key of their own in `~/.ssh/config`:
+/// `{"ok": [HostKey, ...]}` or `{"error": "..."}`.
+#[no_mangle]
+pub extern "C" fn branchi_ssh_host_keys() -> *mut c_char {
+    result_to_json_c_string(ssh::host_keys())
+}
+
+/// Has `host` use the key file `key`; an empty one removes its key.
+///
+/// # Safety
+/// `host` and `key` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_ssh_set_host_key(
+    host: *const c_char,
+    key: *const c_char,
+) -> *mut c_char {
+    result_to_c_string(ssh::set_host_key(
+        &c_str_to_string(host),
+        &c_str_to_string(key),
+    ))
+}
+
+/// Returns the key the repository at `path` uses: `{"ok": RepoSshKey}` or
+/// `{"error": "..."}`.
+///
+/// # Safety
+/// `path` must be a valid, NUL-terminated UTF-8 C string that outlives the
+/// call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_repo_ssh_key(path: *const c_char) -> *mut c_char {
+    let path = c_str_to_string(path);
+    result_to_json_c_string(GitRepo::open(&path).and_then(|repo| repo.ssh_key()))
+}
+
+/// Has the repository at `path` use the key file `key`; an empty one goes
+/// back to the default.
+///
+/// # Safety
+/// `path` and `key` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_repo_ssh_key_set(
+    path: *const c_char,
+    key: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let key = c_str_to_string(key);
+    result_to_c_string(GitRepo::open(&path).and_then(|repo| repo.set_ssh_key(&key)))
 }
 
 /// Moves `path` (a file or directory) to the OS trash / Recycle Bin.

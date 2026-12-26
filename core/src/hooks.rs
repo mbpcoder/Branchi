@@ -470,7 +470,7 @@ fn spawn(
 }
 
 #[cfg(windows)]
-fn git_shell() -> Option<PathBuf> {
+pub(crate) fn git_shell() -> Option<PathBuf> {
     let env = |name: &str| std::env::var_os(name).map(PathBuf::from);
     // `git.exe` is in `cmd`, `bin` or `mingw64/bin` of its folder.
     let from_path = std::env::var_os("PATH").into_iter().flat_map(|path| {
