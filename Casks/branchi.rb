@@ -1,7 +1,7 @@
 cask "branchi" do
   # version and sha256 are updated by the release workflow.
-  version "0.8.0"
-  sha256 "7e3ddd18e58665967c1a699b6a753e2d73286cb8d7dcecfa3c3285bdf88eb027"
+  version "0.8.1"
+  sha256 "1c60ab28bf50f1661d20a5c690c86801de2e9933b5777c099be429bbce0d3b74"
 
   url "https://github.com/mbpcoder/Branchi/releases/download/v#{version}/branchi-macos.dmg"
   name "Branchi"
