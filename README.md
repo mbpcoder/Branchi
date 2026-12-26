@@ -88,6 +88,7 @@ That is what Branchi is being built for.
 - Tags: create, push and delete them
 - Branches grouped into folders (`feature/`, `hotfix/`, …) and a separate
   Remote section with each remote (`origin`, `upstream`, …) on its own
+- Pin branches to the top, and sort them by name or by last commit
 - Merge, rebase, create, rename and delete branches from a branch's right-click
   menu; deleting a branch with unmerged commits asks a second time
 - Stage or unstage files, hunks or single lines
@@ -258,6 +259,9 @@ local branch shows how far it is ahead of or behind the base branch (`main`
 by default, or any branch you pick). Right-click a branch to check it out,
 update it, merge it into the current branch, rebase onto it, merge the base
 branch into it, start a new branch from it, push it, rename it or delete it.
+**Pin to top** keeps a branch above the folders, under its full name; pins
+are saved for each repository on this computer only. The sidebar's `⋯` menu
+sorts branches by name or by last commit, newest first, in every repository.
 **Push to…** pushes it to another remote without changing the one it tracks.
 Renaming a branch doesn't rename it on the server: the next push creates it
 there under its new name, after asking, and tracks that one. Deleting a

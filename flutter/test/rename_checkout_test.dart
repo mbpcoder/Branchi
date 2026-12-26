@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:branchi/repo/branch_base_prefs.dart';
+import 'package:branchi/repo/branch_pins.dart';
 import 'package:branchi/repo/branch_sidebar.dart';
 import 'package:branchi/repo/commit_list.dart';
 import 'package:branchi/repo/detached_head.dart';
@@ -206,6 +207,39 @@ void main() {
     // And then no more.
     await f.tap(f.inTopBar('Push'));
     expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  testWidgets('a pin follows a rename and goes with its branch',
+      (tester) async {
+    final f = _Fixture(tester)
+      ..git(['branch', 'feature/a'])
+      ..git(['branch', 'gone']);
+    await f.open(prefs: {
+      'branchi_pinned_branches_${f.repo}': [
+        'refs/heads/feature/a',
+        'refs/heads/gone',
+        'refs/heads/feature/b', // of an earlier branch
+      ],
+    });
+    expect(find.byIcon(Icons.push_pin), findsNWidgets(2));
+
+    await f.menu(f.inSidebar('feature/a'), 'Rename…');
+    await f.nameBranch('feature/c', 'Rename');
+    expect(f.inSidebar('feature/c'), findsOneWidget);
+    expect(find.byIcon(Icons.push_pin), findsNWidgets(2));
+
+    // An unpinned branch doesn't take over an old pin.
+    f.git(['branch', 'plain']);
+    f.controller.refresh();
+    await f.settle();
+    await f.menu(f.inSidebar('plain'), 'Rename…');
+    await f.nameBranch('feature/b', 'Rename');
+    expect(find.byIcon(Icons.push_pin), findsNWidgets(2));
+
+    await f.menu(f.inSidebar('gone'), 'Delete');
+    await f.tap(f.inDialog('Delete'));
+    expect(f.inSidebar('gone'), findsNothing);
+    expect(await BranchPins.load(f.repo), {'refs/heads/feature/c'});
   });
 
   testWidgets('checks out a commit and warns before losing commits',
