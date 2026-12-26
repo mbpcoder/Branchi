@@ -233,7 +233,7 @@ class ContentSearchPanelState extends State<ContentSearchPanel> {
     final rows = <Widget>[];
     for (final (path, matches) in _groups) {
       final collapsed = _collapsed.contains(path);
-      rows.add(_FileHeader(
+      rows.add(ContentFileHeader(
         path: path,
         count: matches.length,
         collapsed: collapsed,
@@ -417,8 +417,10 @@ class _Toggle extends StatelessWidget {
   }
 }
 
-class _FileHeader extends StatelessWidget {
-  const _FileHeader({
+/// A file above its matches in a list; a click folds them away.
+class ContentFileHeader extends StatelessWidget {
+  const ContentFileHeader({
+    super.key,
     required this.path,
     required this.count,
     required this.collapsed,

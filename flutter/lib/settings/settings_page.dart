@@ -911,6 +911,7 @@ class _ShortcutsSection extends StatelessWidget {
           (translate('history'), AppShortcut.history),
           (translate('changes'), AppShortcut.changes),
           (translate('files'), AppShortcut.files),
+          (translate('todo'), AppShortcut.todo),
           (translate('report'), AppShortcut.report),
         ]),
         const SizedBox(height: 32),

@@ -210,6 +210,12 @@ was renamed, with what each one changed in it. It's in the right-click menu
 of a file in Files and Changes, in the editor's footer, and next to each file
 of a commit.
 
+### TODO
+The **TODO** section lists the `TODO`, `FIXME`, `HACK` and `XXX` comments in
+the repository's files, also `@todo` as in PHPDoc. Show one kind, or filter by
+text, file or the name in `TODO(name)`; a click opens the line in the editor.
+Files that git ignores are left out.
+
 ### Stashes
 **Stash…** in the Changes view puts your changes aside, all of them or only
 the ticked files, with or without new files. Switch from **Files** to
@@ -304,7 +310,7 @@ with what it changed and why anything failed. Keyboard shortcuts (on macOS,
 
 | Action | Keys |
 | --- | --- |
-| History / Changes / Files / Report | Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4 |
+| History / Changes / Files / TODO / Report | Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4 / Ctrl+5 |
 | Show or hide the terminal | Alt+F12 |
 | Show or hide activity | Alt+F9 |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |

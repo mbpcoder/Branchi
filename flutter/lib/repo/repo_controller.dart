@@ -4,11 +4,12 @@ import 'package:flutter/foundation.dart';
 
 import '../report/report_controller.dart';
 import '../settings/watcher_preferences.dart';
+import '../todo/todo_controller.dart';
 import 'branch_watcher.dart';
 import 'git_actions.dart';
 import 'models.dart';
 
-/// The three top-level sections of an opened repository, switched from the
+/// The top-level sections of an opened repository, switched from the
 /// segmented control in the top bar.
 enum RepoSection {
   /// Branches + commit log + commit detail.
@@ -19,6 +20,9 @@ enum RepoSection {
 
   /// File tree + code editor.
   files,
+
+  /// TODO, FIXME and similar notes in the files.
+  todo,
 
   /// Activity report: whole repository or one author.
   report,
@@ -42,6 +46,9 @@ class RepoController extends ChangeNotifier {
 
   /// Report section filters and data, kept while the tab is open.
   late final ReportController report = ReportController(repoPath);
+
+  /// TODO section filters and notes, kept while the tab is open.
+  late final TodoController todo = TodoController(repoPath);
 
   final StreamController<void> _repositoryChanged =
       StreamController<void>.broadcast();
@@ -198,6 +205,7 @@ class RepoController extends ChangeNotifier {
     _disposed = true;
     watcher.dispose();
     report.dispose();
+    todo.dispose();
     _repositoryChanged.close();
     super.dispose();
   }

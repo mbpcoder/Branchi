@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../l10n/app_locale.dart';
@@ -25,7 +27,7 @@ const double kRepoToolbarHeight = 46;
 ///
 /// 1. `Branchi  [tab] [tab] [+]  …  ☾ 📌 ⚙` - the open tabs, with the
 ///    app-wide buttons.
-/// 2. `[branch]  [History | Changes N | Files | Report]  …
+/// 2. `[branch]  [History | Changes N | Files | TODO | Report]  …
 ///    📁 >_ ⚙ [submodules] [hooks]  [● Auto 1:42 ▾]  Fetch  Pull  [Push]` - the selected tab's
 ///    repository toolbar; only when that tab has a repository open
 ///    ([controller] non-null).
@@ -172,18 +174,31 @@ class AppTopBar extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: Row(
-              children: [
-                Flexible(
-                  child: BranchPill(
-                    controller: controller,
-                    onOpenWorktree: onOpenWorktree,
-                    onRemovingWorktree: onRemovingWorktree,
+            child: LayoutBuilder(
+              builder: (context, constraints) => Row(
+                children: [
+                  Flexible(
+                    child: BranchPill(
+                      controller: controller,
+                      onOpenWorktree: onOpenWorktree,
+                      onRemovingWorktree: onRemovingWorktree,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 24),
-                _SectionTabs(controller: controller),
-              ],
+                  const SizedBox(width: 24),
+                  // In a narrow window the sections shrink, leaving some
+                  // room for the branch.
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: math.max(0, constraints.maxWidth - 24 - 72 - 12),
+                    ),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: _SectionTabs(controller: controller),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                ],
+              ),
             ),
           ),
           if (repoPath != null) ...[
@@ -263,7 +278,7 @@ class AppTopBar extends StatelessWidget {
   }
 }
 
-/// `[History | Changes N | Files]` segmented control.
+/// `[History | Changes N | Files | TODO | Report]` segmented control.
 class _SectionTabs extends StatelessWidget {
   const _SectionTabs({required this.controller});
 
@@ -335,6 +350,8 @@ class _SectionTabs extends StatelessWidget {
           ),
           const SizedBox(width: 4),
           segment(RepoSection.files, translate('files'), AppShortcut.files),
+          const SizedBox(width: 4),
+          segment(RepoSection.todo, translate('todo'), AppShortcut.todo),
           const SizedBox(width: 4),
           segment(RepoSection.report, translate('report'), AppShortcut.report),
         ],

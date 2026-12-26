@@ -74,6 +74,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         showSection(RepoSection.changes);
       case AppShortcut.files:
         showSection(RepoSection.files);
+      case AppShortcut.todo:
+        showSection(RepoSection.todo);
       case AppShortcut.report:
         showSection(RepoSection.report);
       case AppShortcut.nextTab:

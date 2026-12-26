@@ -30,6 +30,7 @@ import 'stash/stash_view.dart';
 import 'tags/tags.dart';
 import '../l10n/app_locale.dart';
 import '../theme/app_theme.dart';
+import '../todo/todo_view.dart';
 import '../widgets/context_menu.dart';
 import 'working_changes_panel.dart';
 
@@ -912,12 +913,22 @@ class RepositoryViewState extends State<RepositoryView> {
   }
 
   /// Switches to Code mode and opens [relativePath] (relative to the repo
-  /// root) in the editor, e.g. from a diff or working-changes file list.
-  void _openFileInEditor(String relativePath) {
+  /// root) in the editor, at [line] (1-based) if given, e.g. from a diff or working-changes file list.
+  void _openFileInEditor(
+    String relativePath, {
+    int? line,
+    int column = 0,
+    int length = 0,
+  }) {
     final absolutePath = p.join(widget.path, relativePath);
     _setSection(RepoSection.files);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _codeViewKey.currentState?.openFile(absolutePath);
+      _codeViewKey.currentState?.openFile(
+        absolutePath,
+        line: line,
+        column: column,
+        length: length,
+      );
     });
   }
 
@@ -1021,6 +1032,17 @@ class RepositoryViewState extends State<RepositoryView> {
         controller: _controller.report,
         onOpenCommit: _showCommit,
         onOpenFile: _openFileInEditor,
+      );
+    }
+    if (_section == RepoSection.todo) {
+      return TodoView(
+        controller: _controller.todo,
+        onOpen: (item) => _openFileInEditor(
+          item.path,
+          line: item.line,
+          column: item.column,
+          length: item.tag.length,
+        ),
       );
     }
     if (_section == RepoSection.files) {

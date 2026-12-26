@@ -11,6 +11,7 @@ enum AppShortcut {
   history,
   changes,
   files,
+  todo,
   report,
   nextTab,
   previousTab,
@@ -37,7 +38,8 @@ class AppShortcuts {
         AppShortcut.history => [_primary, '1'],
         AppShortcut.changes => [_primary, '2'],
         AppShortcut.files => [_primary, '3'],
-        AppShortcut.report => [_primary, '4'],
+        AppShortcut.todo => [_primary, '4'],
+        AppShortcut.report => [_primary, '5'],
         AppShortcut.nextTab => [_ctrl, 'Tab'],
         AppShortcut.previousTab => [_ctrl, _shift, 'Tab'],
         AppShortcut.goToTab => [_alt, '1–9'],
@@ -56,7 +58,8 @@ class AppShortcuts {
     PhysicalKeyboardKey.digit1: AppShortcut.history,
     PhysicalKeyboardKey.digit2: AppShortcut.changes,
     PhysicalKeyboardKey.digit3: AppShortcut.files,
-    PhysicalKeyboardKey.digit4: AppShortcut.report,
+    PhysicalKeyboardKey.digit4: AppShortcut.todo,
+    PhysicalKeyboardKey.digit5: AppShortcut.report,
   };
 
   static const _tabDigits = [
