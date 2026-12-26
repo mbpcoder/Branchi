@@ -27,6 +27,7 @@ class CodeView extends StatefulWidget {
     this.onLanguageChanged,
     this.rebasing = false,
     this.onOpenCommit,
+    this.onShowHistory,
   });
 
   final String repoPath;
@@ -37,6 +38,9 @@ class CodeView extends StatefulWidget {
 
   /// Opens a commit in the History view (from the editor footer's blame).
   final ValueChanged<BlameHunk>? onOpenCommit;
+
+  /// Shows the commits that changed the file at a path.
+  final ValueChanged<String>? onShowHistory;
 
   /// Forwarded to [CodeEditorPanel] so the app's bottom bar can show the
   /// active file's detected type.
@@ -165,6 +169,7 @@ class CodeViewState extends State<CodeView> {
                 onOpenFile: openFile,
                 onSearch: search,
                 onSearchContent: openContentSearch,
+                onShowHistory: widget.onShowHistory,
                 onBeforeChange: (path) async =>
                     await _editorKey.currentState?.flushPendingSaves(path) ??
                     true,
@@ -200,6 +205,7 @@ class CodeViewState extends State<CodeView> {
               rebasing: widget.rebasing,
               onLanguageChanged: widget.onLanguageChanged,
               onOpenCommit: widget.onOpenCommit,
+              onShowHistory: widget.onShowHistory,
             ),
           ),
         ],

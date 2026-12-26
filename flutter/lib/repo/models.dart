@@ -56,6 +56,38 @@ class CommitEntry {
   String get shortId => id.length > 7 ? id.substring(0, 7) : id;
 }
 
+/// A commit that changed one file, as in the core's `FileCommit`.
+class FileCommit {
+  FileCommit.fromJson(Map<String, dynamic> json)
+    : commit = CommitEntry.fromJson(json),
+      file = json['file'] as String,
+      oldFile = json['old_file'] as String?;
+
+  final CommitEntry commit;
+
+  /// The file's path in this commit.
+  final String file;
+
+  /// Its path before, if this commit renamed it.
+  final String? oldFile;
+}
+
+/// Part of a file's history, as returned by `branchi_file_history`.
+class FileHistoryPage {
+  FileHistoryPage.fromJson(Map<String, dynamic> json)
+    : commits = [
+        for (final commit in json['commits'] as List)
+          FileCommit.fromJson(commit as Map<String, dynamic>),
+      ],
+      next = json['next'] as List;
+
+  /// May be empty before the end of history.
+  final List<FileCommit> commits;
+
+  /// Where the next page continues; empty at the end of history.
+  final List<dynamic> next;
+}
+
 /// Part of the commit log, as returned by `branchi_log_page`.
 class LogPage {
   LogPage.fromJson(Map<String, dynamic> json)

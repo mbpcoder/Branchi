@@ -131,6 +131,41 @@ class GitActions {
     );
   }
 
+  /// Commits that changed [file] (relative to the repository), newest first.
+  /// [from] is the previous page's `next`.
+  static Future<FileHistoryPage> fileHistory(
+    String path,
+    String file, {
+    List<dynamic> from = const [],
+    required int limit,
+  }) async {
+    final ffi = GitFfi.instanceOrNull;
+    if (ffi == null) throw StateError(_missingLibraryErrorWithPaths());
+
+    final options = jsonEncode({'file': file, 'from': from, 'limit': limit});
+    return FileHistoryPage.fromJson(
+      await Isolate.run(() => ffi.fileHistory(path, options)),
+    );
+  }
+
+  /// What [commit] changed in its file.
+  static Future<List<DiffFileEntry>> fileCommitDiff(
+    String path,
+    FileCommit commit,
+  ) async {
+    final ffi = GitFfi.instanceOrNull;
+    if (ffi == null) throw StateError(_missingLibraryErrorWithPaths());
+
+    final (id, file, oldFile) = (commit.commit.id, commit.file, commit.oldFile);
+    final raw = await Isolate.run(
+      () => ffi.fileCommitDiff(path, id, file, oldFile ?? ''),
+    );
+    return raw
+        .cast<Map<String, dynamic>>()
+        .map(DiffFileEntry.fromJson)
+        .toList();
+  }
+
   /// The Report section's data for [period]: its commits with line
   /// counts, the previous period's commit count, every author's span and
   /// the local branches compared with the base branch. Runs on a

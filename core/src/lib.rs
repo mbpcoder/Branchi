@@ -9,6 +9,7 @@ pub mod content_search;
 pub mod credentials;
 pub mod db;
 pub mod ffi;
+pub mod file_history;
 pub mod file_search;
 pub mod fs_ops;
 pub mod git;

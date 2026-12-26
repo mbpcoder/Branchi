@@ -13,6 +13,7 @@ import 'column_resize_handle.dart';
 import 'commit_actions.dart';
 import 'commit_detail.dart';
 import 'commit_list.dart';
+import 'file_history_dialog.dart';
 import 'git_actions.dart';
 import 'git_ffi.dart';
 import 'hooks/hook_failure.dart';
@@ -924,6 +925,23 @@ class RepositoryViewState extends State<RepositoryView> {
     });
   }
 
+  /// Shows the commits that changed [relativePath].
+  void _showFileHistory(String relativePath) => unawaited(
+        showFileHistory(
+          context,
+          widget.path,
+          relativePath,
+          onOpenCommit: (commit) => _showCommitById(
+            commit.id,
+            summary: commit.summary,
+            author: commit.author,
+            email: commit.email,
+            time: commit.time,
+          ),
+          onOpenFile: () => _openFileInEditor(relativePath),
+        ),
+      );
+
   void _showError(String message) {
     ScaffoldMessenger.of(
       context,
@@ -1019,6 +1037,9 @@ class RepositoryViewState extends State<RepositoryView> {
           email: hunk.email,
           time: hunk.time,
         ),
+        onShowHistory: (path) => _showFileHistory(
+          p.split(p.relative(path, from: widget.path)).join('/'),
+        ),
         repoPath: widget.path,
         rebasing: _mergeState?.isRebase ?? false,
         onLanguageChanged: widget.onLanguageChanged,
@@ -1069,6 +1090,7 @@ class RepositoryViewState extends State<RepositoryView> {
         onCommit: _commit,
         onCommitAndPush: _commitAndPush,
         onOpenFile: (entry) => _openFileInEditor(entry.path),
+        onShowHistory: (entry) => _showFileHistory(entry.path),
         onRefresh: () => unawaited(_loadStatus()),
         lastCommit: _lastCommit,
         onAmend: _amend,
@@ -1190,6 +1212,7 @@ class RepositoryViewState extends State<RepositoryView> {
             filesAsTree: _filesAsTree,
             onSelectFile: (path) => setState(() => _selectedFilePath = path),
             onOpenFile: _openFileInEditor,
+            onShowHistory: _showFileHistory,
             onFilesAsTreeChanged: _setFilesAsTree,
           ),
         ),

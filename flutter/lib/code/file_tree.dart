@@ -35,6 +35,7 @@ class FileTree extends StatefulWidget {
     this.onPathDeleted,
     this.onSearch,
     this.onSearchContent,
+    this.onShowHistory,
   });
 
   final String rootPath;
@@ -57,6 +58,9 @@ class FileTree extends StatefulWidget {
 
   /// Switches the sidebar to "search in files".
   final VoidCallback? onSearchContent;
+
+  /// Shows the commits that changed the file at a path.
+  final ValueChanged<String>? onShowHistory;
 
   @override
   State<FileTree> createState() => _FileTreeState();
@@ -523,6 +527,10 @@ class _FileTreeState extends State<FileTree> {
         if (!isRoot)
           item('copy_relative_path', translate('file_copy_relative_path')),
         item('reveal', revealLabel),
+        if (widget.onShowHistory != null &&
+            !isRoot &&
+            FileSystemEntity.isFileSync(path))
+          item('history', translate('history_show')),
         if (!isRoot) ...[
           const PopupMenuDivider(),
           item('rename', translate('file_rename'), shortcut: 'F2'),
@@ -547,6 +555,8 @@ class _FileTreeState extends State<FileTree> {
         await _copyPath(target, relative: true);
       case 'reveal':
         await _reveal(target);
+      case 'history':
+        widget.onShowHistory!(target);
       case 'cut':
         _cut(path!);
       case 'copy':

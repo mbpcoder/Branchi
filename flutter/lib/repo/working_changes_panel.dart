@@ -85,6 +85,7 @@ class WorkingChangesDetail extends StatefulWidget {
     required this.onCommit,
     required this.onCommitAndPush,
     required this.onOpenFile,
+    this.onShowHistory,
     required this.onRefresh,
     this.branchName,
     required this.selection,
@@ -161,6 +162,7 @@ class WorkingChangesDetail extends StatefulWidget {
   final List<String> ignored;
   final Future<List<String>> Function(String folder) loadIgnoredFolder;
   final ValueChanged<StatusEntry> onOpenFile;
+  final ValueChanged<StatusEntry>? onShowHistory;
   final VoidCallback onRefresh;
 
   /// The checked-out branch, shown on the commit button ("Commit to main").
@@ -631,6 +633,13 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
       [
         PopupMenuItem(
             value: 'open', child: Text(translate('changes_open_in_editor'))),
+        // A new file has none.
+        if (widget.onShowHistory != null &&
+            section != _Section.ignored &&
+            entry.staged != FileChangeStatus.new_ &&
+            entry.unstaged != FileChangeStatus.new_)
+          PopupMenuItem(
+              value: 'history', child: Text(translate('history_show'))),
         if (staged)
           PopupMenuItem(
               value: 'unstage', child: Text(translate('changes_unstage_file')))
@@ -653,6 +662,8 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
     switch (action) {
       case 'open':
         widget.onOpenFile(entry);
+      case 'history':
+        widget.onShowHistory!(entry);
       case 'stage':
         await widget.onStage(entry);
       case 'unstage':

@@ -1482,6 +1482,47 @@ pub unsafe extern "C" fn branchi_log_page(
     )
 }
 
+/// The commits that changed one file, as `{"ok": FileHistoryPage}`.
+/// `options` is a JSON `FileHistoryQuery`.
+///
+/// # Safety
+/// `path` and `options` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_file_history(
+    path: *const c_char,
+    options: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let options = c_str_to_string(options);
+    result_to_json_c_string(
+        parse_json(&options).and_then(|options| GitRepo::open(&path)?.file_history(&options)),
+    )
+}
+
+/// Like [`branchi_commit_diff`], but only of `file`, which was `old_file`
+/// before the commit unless that is empty.
+///
+/// # Safety
+/// All arguments must be valid, NUL-terminated UTF-8 C strings that outlive
+/// the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_file_commit_diff(
+    path: *const c_char,
+    commit_id: *const c_char,
+    file: *const c_char,
+    old_file: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let commit_id = c_str_to_string(commit_id);
+    let file = c_str_to_string(file);
+    let old_file = c_str_to_string(old_file);
+    let old_file = Some(old_file.as_str()).filter(|name| !name.is_empty());
+    result_to_json_c_string(
+        GitRepo::open(&path).and_then(|repo| repo.file_commit_diff(&commit_id, &file, old_file)),
+    )
+}
+
 /// The checked-out commit, as `{"ok": LastCommit | null}`.
 ///
 /// # Safety

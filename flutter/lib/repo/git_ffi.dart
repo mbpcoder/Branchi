@@ -560,6 +560,10 @@ class GitFfi {
         _skipRebase = lib.lookupFunction<_Str1, _Str1>(
           'branchi_skip_rebase_commit',
         ),
+        _fileHistory =
+            lib.lookupFunction<_Str2, _Str2>('branchi_file_history'),
+        _fileCommitDiff =
+            lib.lookupFunction<_Str4, _Str4>('branchi_file_commit_diff'),
         _logPage = lib.lookupFunction<_Str2, _Str2>('branchi_log_page'),
         _lastCommit = lib.lookupFunction<_Str1, _Str1>('branchi_last_commit'),
         _amend = lib.lookupFunction<_Str2, _Str2>('branchi_amend'),
@@ -690,6 +694,8 @@ class GitFfi {
   final _SearchContentDart _searchContent;
   final _BlameDart _blame;
   final _SetPruneOnFetchDart _setPruneOnFetch;
+  final _Str2 _fileHistory;
+  final _Str4 _fileCommitDiff;
   final _Str2 _logPage;
   final _Str1 _lastCommit;
   final _Str2 _amend;
@@ -1289,6 +1295,25 @@ class GitFfi {
   /// that return something.
   Map<String, dynamic> logPage(String path, String options) =>
       _withStrings([path, options], (p) => _consumeJsonMap(_logPage(p[0], p[1])));
+
+  /// Commits that changed one file, as raw decoded JSON (`commits`, `next`).
+  Map<String, dynamic> fileHistory(String path, String options) => _withStrings(
+        [path, options],
+        (p) => _consumeJsonMap(_fileHistory(p[0], p[1])),
+      );
+
+  /// What [commitId] changed in [file], as raw decoded JSON list entries.
+  /// [oldFile] is its path before the commit, or empty if that's the same.
+  List<dynamic> fileCommitDiff(
+    String path,
+    String commitId,
+    String file,
+    String oldFile,
+  ) =>
+      _withStrings(
+        [path, commitId, file, oldFile],
+        (p) => _consumeJsonList(_fileCommitDiff(p[0], p[1], p[2], p[3])),
+      );
 
   /// The checked-out commit; null before the first one.
   Map<String, dynamic>? lastCommit(String path) => _withStrings(
