@@ -950,6 +950,8 @@ class RepositoryViewState extends State<RepositoryView> {
       _controller.currentBranchEntry,
       (remote, skipHooks) =>
           _controller.push(remote: remote, skipHooks: skipHooks),
+      onChanged: _controller.refresh,
+      onConflicts: () => _setSection(RepoSection.changes),
     );
     if (!mounted) return true;
     if (result != null && !result.isSuccess) {

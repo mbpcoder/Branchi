@@ -96,6 +96,7 @@ That is what Branchi is being built for.
 - Git hooks: add, edit and turn them off; Branchi runs them when you commit,
   merge and push
 - Fetch, pull (fast-forward) and push, publish new branches, plus remote management
+- Force push with a lease: never over commits someone else pushed meanwhile
 - Browser login for GitHub and GitLab, self-hosted servers included, through
   [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager);
   each repository can use its own account
@@ -270,7 +271,15 @@ Fetch, pull and push from the top bar. Pushing a new branch publishes it: it
 is created on the remote and tracked from then on. Pulls are fast-forward only, so your
 branch is never rewritten behind your back. Uncommitted changes are kept;
 if an incoming change would overwrite one, the pull stops and changes
-nothing. The **branch watcher** can pull
+nothing.
+
+After an amend, undo or rebase, **Force push…** in a branch's right-click menu
+replaces it on the server (`git push --force-with-lease`). It first says how
+many commits that drops, and refuses if someone has pushed since you last
+fetched. A push refused because the server has other commits offers the ways
+out: fetch, pull, merge or rebase, and force push last.
+
+The **branch watcher** can pull
 the current branch on a schedule, only when the working tree is clean, and
 notify you when new commits arrive.
 
