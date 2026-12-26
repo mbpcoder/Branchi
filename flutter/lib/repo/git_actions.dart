@@ -312,11 +312,13 @@ class GitActions {
 
   /// Updates branch [name] from its remote ([isRemote] selects a
   /// remote-tracking branch, which is just re-fetched; a local branch is
-  /// fast-forwarded to its upstream).
+  /// fast-forwarded to its upstream). In the [background] it fails rather
+  /// than ask the user to sign in.
   static Future<GitActionResult> updateBranch(
     String path,
     String name, {
     required bool isRemote,
+    bool background = false,
   }) async {
     final ffi = GitFfi.instanceOrNull;
     if (ffi == null) return const GitActionResult.failure(_missingLibraryError);
@@ -325,7 +327,12 @@ class GitActions {
     final (error, stats) = await Isolate.run(() {
       final ref = 'refs/heads/$name';
       final before = isRemote ? null : _tryResolve(ffi, path, ref);
-      final error = ffi.updateBranch(path, name, isRemote: isRemote);
+      final error = ffi.updateBranch(
+        path,
+        name,
+        isRemote: isRemote,
+        background: background,
+      );
       final stats = error == null && before != null
           ? _tryStats(ffi, path, before, ref)
           : null;
@@ -795,6 +802,108 @@ class GitActions {
       success: error == null,
       detail: error,
     );
+    return error == null
+        ? const GitActionResult.success()
+        : GitActionResult.failure(error);
+  }
+
+  /// Whether Git Credential Manager, which signs in to hosts, is installed.
+  static Future<GcmStatus> gcmStatus() async {
+    final ffi = GitFfi.instanceOrNull;
+    if (ffi == null) throw StateError(_missingLibraryErrorWithPaths());
+
+    return GcmStatus.fromJson(await Isolate.run(() => ffi.gcmStatus()));
+  }
+
+  /// The hosts whose sign-in is set up in the global git config.
+  static Future<List<CredentialHost>> credentialHosts() async {
+    final ffi = GitFfi.instanceOrNull;
+    if (ffi == null) throw StateError(_missingLibraryErrorWithPaths());
+
+    final raw = await Isolate.run(() => ffi.credentialHosts());
+    return [
+      for (final host in raw)
+        CredentialHost.fromJson(host as Map<String, dynamic>),
+    ];
+  }
+
+  /// Saves how to sign in to a host. [replaces] is the host it was saved
+  /// for before, if any.
+  static Future<GitActionResult> setCredentialHost(
+    CredentialHost settings, {
+    String? replaces,
+  }) {
+    final json = settings.toJson();
+    return _credentialAction(
+      'set up sign-in for ${settings.host}',
+      (ffi) =>
+          () => ffi.credentialHostSet(json, replaces ?? ''),
+    );
+  }
+
+  /// Removes the sign-in settings of [host].
+  static Future<GitActionResult> removeCredentialHost(String host) =>
+      _credentialAction(
+        'remove sign-in settings for $host',
+        (ffi) => () => ffi.credentialHostRemove(host),
+      );
+
+  /// Signs in to [host], which waits for the user; with [repoPath], to the
+  /// account that repository uses.
+  static Future<GitActionResult> signIn(String host, {String? repoPath}) =>
+      _credentialAction('sign in to $host', (ffi) {
+        return () {
+          try {
+            ffi.signIn(host, repoPath ?? '');
+            return null;
+          } catch (e) {
+            return e.toString();
+          }
+        };
+      });
+
+  /// Removes the stored logins for [host]; [repoPath] is as for [signIn].
+  static Future<GitActionResult> signOut(String host, {String? repoPath}) =>
+      _credentialAction(
+        'forget login for $host',
+        (ffi) =>
+            () => ffi.signOut(host, repoPath ?? ''),
+      );
+
+  /// The accounts the repository at [path] uses on the hosts of its remotes.
+  static Future<List<RepoAccount>> repoAccounts(String path) async {
+    final ffi = GitFfi.instanceOrNull;
+    if (ffi == null) throw StateError(_missingLibraryErrorWithPaths());
+
+    final raw = await Isolate.run(() => ffi.repoAccounts(path));
+    return [
+      for (final account in raw)
+        RepoAccount.fromJson(account as Map<String, dynamic>),
+    ];
+  }
+
+  /// Changes the account the repository at [path] uses on [host]; an empty
+  /// [account] goes back to the default.
+  static Future<GitActionResult> setRepoAccount(
+    String path,
+    String host,
+    String account,
+  ) => _credentialAction(
+    'set repository account for $host',
+    (ffi) =>
+        () => ffi.repoAccountSet(path, host, account),
+  );
+
+  /// Runs what [prepare] returns in an isolate; it returns an error or null.
+  static Future<GitActionResult> _credentialAction(
+    String name,
+    String? Function() Function(GitFfi ffi) prepare,
+  ) async {
+    final ffi = GitFfi.instanceOrNull;
+    if (ffi == null) return const GitActionResult.failure(_missingLibraryError);
+
+    final error = await Isolate.run(prepare(ffi));
+    ActionLog.instance.record(name, success: error == null, detail: error);
     return error == null
         ? const GitActionResult.success()
         : GitActionResult.failure(error);

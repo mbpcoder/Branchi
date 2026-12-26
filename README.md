@@ -96,6 +96,9 @@ That is what Branchi is being built for.
 - Git hooks: add, edit and turn them off; Branchi runs them when you commit,
   merge and push
 - Fetch, pull (fast-forward) and push, publish new branches, plus remote management
+- Browser login for GitHub and GitLab, self-hosted servers included, through
+  [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager);
+  each repository can use its own account
 - HTTP, HTTPS or SOCKS5 proxy (e.g. `ssh -D`) for git, for all repositories or per repository
 - Auto-pull branch watcher that keeps the current branch up to date
 - Tabs for several repositories, restored on the next launch

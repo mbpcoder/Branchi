@@ -10,6 +10,7 @@ import '../theme/app_theme.dart';
 import '../widgets/form_row.dart';
 import 'branch_watcher_section.dart';
 import 'open_repo_lookup.dart';
+import 'credentials_section.dart';
 import 'proxy_section.dart';
 import '../shortcuts/app_shortcuts.dart';
 import 'settings_route.dart';
@@ -46,7 +47,7 @@ enum SettingsSection {
 /// section's content (max 720px wide).
 ///
 /// Sections: appearance (theme, accent, language), git (global
-/// user.name/user.email, proxy, and the branch watcher: auto-pull for the
+/// user.name/user.email, sign-in, proxy, and the branch watcher: auto-pull for the
 /// open repository + watcher preferences), terminal (shells) and logs.
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, this.initialSection});
@@ -312,6 +313,8 @@ class _SettingsPageState extends State<SettingsPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _gitIdentity(),
+        divider,
+        const CredentialsSection(),
         divider,
         const ProxySection(),
         divider,

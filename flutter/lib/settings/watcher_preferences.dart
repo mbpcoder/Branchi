@@ -191,7 +191,12 @@ Future<void> runWatchedPull({
   if (selected != null) {
     for (final name in selected) {
       if (name == currentBranch) continue;
-      await GitActions.updateBranch(repoPath, name, isRemote: false);
+      await GitActions.updateBranch(
+        repoPath,
+        name,
+        isRemote: false,
+        background: true,
+      );
     }
   }
 

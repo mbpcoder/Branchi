@@ -189,6 +189,102 @@ class RepoProxy {
   final String? url;
 }
 
+/// Whether Git Credential Manager is installed, from `branchi_gcm_status`.
+class GcmStatus {
+  const GcmStatus({required this.installed, this.version});
+
+  factory GcmStatus.fromJson(Map<String, dynamic> json) => GcmStatus(
+    installed: json['installed'] as bool,
+    version: json['version'] as String?,
+  );
+
+  final bool installed;
+  final String? version;
+}
+
+/// Names match the core's `CredentialHost.provider`.
+enum CredentialProvider {
+  github('GitHub'),
+  gitlab('GitLab');
+
+  const CredentialProvider(this.label);
+
+  final String label;
+}
+
+/// How Git Credential Manager signs in; [gcmName] is its own name for it.
+enum SignInMethod {
+  ask(''),
+  browser('browser'),
+  token('pat'),
+  password('basic');
+
+  const SignInMethod(this.gcmName);
+
+  final String gcmName;
+
+  /// Null for a list of methods, which only the git config can hold.
+  static SignInMethod? of(String gcmName) =>
+      values.where((method) => method.gcmName == gcmName).firstOrNull;
+}
+
+/// How to sign in to one host, as in the core's `CredentialHost`.
+class CredentialHost {
+  const CredentialHost({
+    required this.host,
+    required this.provider,
+    this.methods = '',
+    this.clientId = '',
+    this.clientSecret = '',
+  });
+
+  factory CredentialHost.fromJson(Map<String, dynamic> json) => CredentialHost(
+    host: json['host'] as String,
+    provider: CredentialProvider.values.byName(json['provider'] as String),
+    methods: json['methods'] as String,
+    clientId: json['client_id'] as String,
+    clientSecret: json['client_secret'] as String,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'host': host,
+    'provider': provider.name,
+    'methods': methods,
+    'client_id': clientId,
+    'client_secret': clientSecret,
+  };
+
+  final String host;
+  final CredentialProvider provider;
+
+  /// See [SignInMethod.gcmName].
+  final String methods;
+
+  /// The OAuth application of a self-hosted GitLab.
+  final String clientId;
+  final String clientSecret;
+}
+
+/// The account a repository uses on one host, as returned by
+/// `branchi_repo_accounts`.
+class RepoAccount {
+  const RepoAccount({required this.host, this.account, this.urlUsername});
+
+  factory RepoAccount.fromJson(Map<String, dynamic> json) => RepoAccount(
+    host: json['host'] as String,
+    account: json['account'] as String?,
+    urlUsername: json['url_username'] as String?,
+  );
+
+  final String host;
+
+  /// Null for the default one.
+  final String? account;
+
+  /// The user name in the remote's URL, which wins over [account].
+  final String? urlUsername;
+}
+
 /// Shown as a hint in the proxy address fields.
 const String kProxyUrlExample = 'http://user:password@host:8080';
 

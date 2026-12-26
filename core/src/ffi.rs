@@ -7,9 +7,11 @@
 //! MUST pass any non-null returned string to [`branchi_free_string`]
 //! exactly once to release it.
 
+use crate::credentials;
 use crate::git::{self, GitRepo, ProxyMode};
 use serde::Serialize;
 use std::ffi::{c_char, CStr, CString};
+use std::path::Path;
 
 /// Initializes the rotating file logger (`logs/branchi-core.log`, 30 days
 /// of history). Safe to call more than once and from either side of the
@@ -343,7 +345,8 @@ pub unsafe extern "C" fn branchi_unmerged_commits(
 /// true, `name` must be a remote-tracking branch (e.g. `origin/feature`) and
 /// this just fetches its remote. Otherwise `name` is a local branch that is
 /// fast-forwarded to its upstream (fetching first); it fails rather than
-/// merging if the branch has diverged from its upstream.
+/// merging if the branch has diverged from its upstream. In the `background`
+/// it never asks the user to sign in.
 ///
 /// # Safety
 /// `path` and `name` must be valid, NUL-terminated UTF-8 C strings that
@@ -353,10 +356,12 @@ pub unsafe extern "C" fn branchi_update_branch(
     path: *const c_char,
     name: *const c_char,
     is_remote: bool,
+    background: bool,
 ) -> *mut c_char {
     let path = c_str_to_string(path);
     let name = c_str_to_string(name);
     let result = GitRepo::open(&path).and_then(|repo| {
+        let repo = repo.without_prompts(background);
         if is_remote {
             repo.fetch_remote_for_branch(&name)
         } else {
@@ -728,6 +733,108 @@ pub unsafe extern "C" fn branchi_repo_proxy_set(
     }
     .and_then(|mode| GitRepo::open(&path)?.set_proxy(mode, &url));
     result_to_c_string(result)
+}
+
+/// Whether Git Credential Manager is installed: `{"ok": GcmStatus}`.
+#[no_mangle]
+pub extern "C" fn branchi_gcm_status() -> *mut c_char {
+    result_to_json_c_string(Ok(credentials::gcm_status()))
+}
+
+/// Returns the hosts whose sign-in is set up in git's global config:
+/// `{"ok": [CredentialHost, ...]}` or `{"error": "..."}`.
+#[no_mangle]
+pub extern "C" fn branchi_credential_hosts() -> *mut c_char {
+    result_to_json_c_string(credentials::credential_hosts())
+}
+
+/// Saves a `CredentialHost`, given as JSON, in git's global config, in place
+/// of the settings of the host `replaces` if that isn't empty.
+///
+/// # Safety
+/// `settings` and `replaces` must be valid, NUL-terminated UTF-8 C strings
+/// that outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_credential_host_set(
+    settings: *const c_char,
+    replaces: *const c_char,
+) -> *mut c_char {
+    let settings = c_str_to_string(settings);
+    let replaces = c_str_to_string(replaces);
+    let replaces = (!replaces.is_empty()).then_some(replaces.as_str());
+    let result = serde_json::from_str(&settings)
+        .map_err(anyhow::Error::from)
+        .and_then(|settings| credentials::set_credential_host(&settings, replaces));
+    result_to_c_string(result)
+}
+
+/// Removes the settings of `host` from git's global config.
+///
+/// # Safety
+/// `host` must be a valid, NUL-terminated UTF-8 C string that outlives the
+/// call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_credential_host_remove(host: *const c_char) -> *mut c_char {
+    result_to_c_string(credentials::remove_credential_host(&c_str_to_string(host)))
+}
+
+/// Signs in to `host`, waiting for the user, and returns the user name:
+/// `{"ok": "<name>"}` or `{"error": "..."}`. A non-empty `path` signs in to
+/// the account the repository there uses.
+///
+/// # Safety
+/// `host` and `path` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_sign_in(host: *const c_char, path: *const c_char) -> *mut c_char {
+    let host = c_str_to_string(host);
+    let path = c_str_to_string(path);
+    let repo = (!path.is_empty()).then(|| Path::new(&path));
+    result_to_json_c_string(credentials::sign_in(&host, repo))
+}
+
+/// Removes the stored logins for `host`; `path` is as for
+/// [`branchi_sign_in`].
+///
+/// # Safety
+/// `host` and `path` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_sign_out(host: *const c_char, path: *const c_char) -> *mut c_char {
+    let host = c_str_to_string(host);
+    let path = c_str_to_string(path);
+    let repo = (!path.is_empty()).then(|| Path::new(&path));
+    result_to_c_string(credentials::sign_out(&host, repo))
+}
+
+/// Returns the accounts the repository at `path` uses on the hosts of its
+/// remotes: `{"ok": [RepoAccount, ...]}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `path` must be a valid, NUL-terminated UTF-8 C string that outlives the
+/// call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_repo_accounts(path: *const c_char) -> *mut c_char {
+    let path = c_str_to_string(path);
+    result_to_json_c_string(GitRepo::open(&path).and_then(|repo| repo.accounts()))
+}
+
+/// Changes the account the repository at `path` uses on `host`; an empty
+/// `account` goes back to the default one.
+///
+/// # Safety
+/// `path`, `host` and `account` must be valid, NUL-terminated UTF-8 C
+/// strings that outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_repo_account_set(
+    path: *const c_char,
+    host: *const c_char,
+    account: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let host = c_str_to_string(host);
+    let account = c_str_to_string(account);
+    result_to_c_string(GitRepo::open(&path).and_then(|repo| repo.set_account(&host, &account)))
 }
 
 /// Moves `path` (a file or directory) to the OS trash / Recycle Bin.

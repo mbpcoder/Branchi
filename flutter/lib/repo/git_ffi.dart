@@ -192,11 +192,13 @@ typedef _UpdateBranchNative = Pointer<Utf8> Function(
   Pointer<Utf8> path,
   Pointer<Utf8> name,
   Bool isRemote,
+  Bool background,
 );
 typedef _UpdateBranchDart = Pointer<Utf8> Function(
   Pointer<Utf8> path,
   Pointer<Utf8> name,
   bool isRemote,
+  bool background,
 );
 
 typedef _StatusNative = Pointer<Utf8> Function(Pointer<Utf8> path);
@@ -503,6 +505,20 @@ class GitFfi {
         _repoProxySet =
             lib.lookupFunction<_Str3, _Str3>('branchi_repo_proxy_set'),
         _blame = lib.lookupFunction<_BlameNative, _BlameDart>('branchi_blame'),
+        _gcmStatus = lib.lookupFunction<_GlobalConfigGetNative,
+            _GlobalConfigGetDart>('branchi_gcm_status'),
+        _credentialHosts = lib.lookupFunction<_GlobalConfigGetNative,
+            _GlobalConfigGetDart>('branchi_credential_hosts'),
+        _credentialHostSet =
+            lib.lookupFunction<_Str2, _Str2>('branchi_credential_host_set'),
+        _credentialHostRemove =
+            lib.lookupFunction<_Str1, _Str1>('branchi_credential_host_remove'),
+        _signIn = lib.lookupFunction<_Str2, _Str2>('branchi_sign_in'),
+        _signOut = lib.lookupFunction<_Str2, _Str2>('branchi_sign_out'),
+        _repoAccounts =
+            lib.lookupFunction<_Str1, _Str1>('branchi_repo_accounts'),
+        _repoAccountSet =
+            lib.lookupFunction<_Str3, _Str3>('branchi_repo_account_set'),
         _mergePreview = lib.lookupFunction<_Str2, _Str2>(
           'branchi_merge_preview',
         ),
@@ -632,6 +648,14 @@ class GitFfi {
   final _Str1 _globalProxySet;
   final _Str1 _repoProxyGet;
   final _Str3 _repoProxySet;
+  final _GlobalConfigGetDart _gcmStatus;
+  final _GlobalConfigGetDart _credentialHosts;
+  final _Str2 _credentialHostSet;
+  final _Str1 _credentialHostRemove;
+  final _Str2 _signIn;
+  final _Str2 _signOut;
+  final _Str1 _repoAccounts;
+  final _Str3 _repoAccountSet;
   final _MoveToTrashDart _moveToTrash;
   final _FindFilesDart _findFiles;
   final _SearchContentDart _searchContent;
@@ -993,11 +1017,18 @@ class GitFfi {
   /// Updates branch [name]: fetches its remote, and if it's a local branch,
   /// fast-forwards it to the fetched upstream. Returns null on success, or
   /// an error message on failure.
-  String? updateBranch(String path, String name, {required bool isRemote}) {
+  String? updateBranch(
+    String path,
+    String name, {
+    required bool isRemote,
+    bool background = false,
+  }) {
     final pathPtr = path.toNativeUtf8();
     final namePtr = name.toNativeUtf8();
     try {
-      return _consumeError(_updateBranch(pathPtr, namePtr, isRemote));
+      return _consumeError(
+        _updateBranch(pathPtr, namePtr, isRemote, background),
+      );
     } finally {
       malloc.free(pathPtr);
       malloc.free(namePtr);
@@ -1411,6 +1442,56 @@ class GitFfi {
       malloc.free(emailPtr);
     }
   }
+
+  /// Whether Git Credential Manager is installed, as a raw decoded JSON map.
+  Map<String, dynamic> gcmStatus() => _consumeJsonMap(_gcmStatus());
+
+  /// The hosts whose sign-in is set up in git's global config, as raw
+  /// decoded JSON. Throws a [GitFfiException] on failure.
+  List<dynamic> credentialHosts() => _consumeJsonList(_credentialHosts());
+
+  /// Saves [settings] in git's global config in place of the ones of the
+  /// host [replaces], if not empty. Returns null on success, or an error
+  /// message on failure.
+  String? credentialHostSet(Map<String, dynamic> settings, String replaces) =>
+      _withStrings(
+        [jsonEncode(settings), replaces],
+        (p) => _consumeError(_credentialHostSet(p[0], p[1])),
+      );
+
+  /// Removes the settings of [host] from git's global config. Returns null
+  /// on success, or an error message on failure.
+  String? credentialHostRemove(String host) => _withStrings(
+        [host],
+        (p) => _consumeError(_credentialHostRemove(p[0])),
+      );
+
+  /// Signs in to [host], waiting for the user; a non-empty [path] signs in
+  /// to the account of that repository. Returns the user name, or throws a
+  /// [GitFfiException].
+  String signIn(String host, String path) => _withStrings(
+        [host, path],
+        (p) => _consumeJsonString(_signIn(p[0], p[1])),
+      );
+
+  /// Removes the stored logins for [host]; [path] is as for [signIn].
+  /// Returns null on success, or an error message on failure.
+  String? signOut(String host, String path) =>
+      _withStrings([host, path], (p) => _consumeError(_signOut(p[0], p[1])));
+
+  /// The accounts a repository uses, as raw decoded JSON. Throws a
+  /// [GitFfiException] on failure.
+  List<dynamic> repoAccounts(String path) =>
+      _withStrings([path], (p) => _consumeJsonList(_repoAccounts(p[0])));
+
+  /// Changes the account a repository uses on [host]; an empty [account]
+  /// goes back to the default. Returns null on success, or an error message
+  /// on failure.
+  String? repoAccountSet(String path, String host, String account) =>
+      _withStrings(
+        [path, host, account],
+        (p) => _consumeError(_repoAccountSet(p[0], p[1], p[2])),
+      );
 
   /// The proxy from git's global config, as a raw decoded JSON map (`url`
   /// is null when there is none). Throws a [GitFfiException] on failure.

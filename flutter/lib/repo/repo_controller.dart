@@ -157,10 +157,10 @@ class RepoController extends ChangeNotifier {
   Future<void> _autoPull() => runWatchedPull(
         repoPath: repoPath,
         currentBranch: _currentBranch,
-        pullCurrent: _pull,
+        pullCurrent: () => _pull(background: true),
       );
 
-  Future<GitActionResult> _pull() async {
+  Future<GitActionResult> _pull({bool background = false}) async {
     if (_isPulling) return const GitActionResult.success();
     final branch = _currentBranch;
     if (branch == null) {
@@ -169,7 +169,12 @@ class RepoController extends ChangeNotifier {
     _isPulling = true;
     _notify();
     try {
-      return await GitActions.updateBranch(repoPath, branch, isRemote: false);
+      return await GitActions.updateBranch(
+        repoPath,
+        branch,
+        isRemote: false,
+        background: background,
+      );
     } finally {
       _isPulling = false;
       _notify();
