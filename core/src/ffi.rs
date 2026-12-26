@@ -31,12 +31,58 @@ fn result_to_c_string<T>(result: anyhow::Result<T>) -> *mut c_char {
     match result {
         Ok(_) => std::ptr::null_mut(),
         Err(err) => {
-            log::error!("{err:?}");
-            CString::new(err.to_string())
+            log::error!("{}", hide_logins(&format!("{err:?}")));
+            CString::new(error_text(&err))
                 .unwrap_or_else(|_| CString::new("unknown error").unwrap())
                 .into_raw()
         }
     }
+}
+
+/// The message for `err` with what caused it, on one line unless a part has
+/// several: "failed to push branch: main: failed to resolve address …".
+fn error_text(err: &anyhow::Error) -> String {
+    let mut text = String::new();
+    for cause in err.chain() {
+        let part = match cause.downcast_ref::<git2::Error>() {
+            // Without "; class=Net (12)".
+            Some(error) => error.message().to_string(),
+            None => cause.to_string(),
+        };
+        // Some messages already repeat their cause.
+        if text.contains(part.trim()) {
+            continue;
+        }
+        if !text.is_empty() {
+            text.push_str(": ");
+        }
+        text.push_str(part.trim());
+        // A full sentence was written for the user and needs no cause.
+        if text.ends_with('.') {
+            break;
+        }
+    }
+    hide_logins(&text)
+}
+
+/// `text` without the user names and passwords (or tokens) in its URLs.
+fn hide_logins(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("://") {
+        let (before, url) = rest.split_at(start + 3);
+        shown.push_str(before);
+        let url_end = url.find(char::is_whitespace).unwrap_or(url.len());
+        let host_end = url[..url_end].find('/').unwrap_or(url_end);
+        let login_end = url[..host_end].rfind('@').or_else(|| {
+            // A `/` in a password that should have been encoded.
+            let (_, port) = url[..host_end].split_once(':')?;
+            let is_port = !port.contains(|c: char| !c.is_ascii_digit());
+            url[..url_end].rfind('@').filter(|_| !is_port)
+        });
+        rest = &url[login_end.map_or(0, |at| at + 1)..];
+    }
+    shown + rest
 }
 
 /// Converts a `Result` into a JSON string of the shape
@@ -48,9 +94,9 @@ fn result_to_json_c_string<T: Serialize>(result: anyhow::Result<T>) -> *mut c_ch
     let payload = match result {
         Ok(value) => serde_json::json!({ "ok": value }),
         Err(err) => {
-            log::error!("{err:?}");
+            log::error!("{}", hide_logins(&format!("{err:?}")));
             let hook = err.downcast_ref::<crate::hooks::HookFailed>();
-            serde_json::json!({ "error": err.to_string(), "hook": hook })
+            serde_json::json!({ "error": error_text(&err), "hook": hook })
         }
     };
     let text = serde_json::to_string(&payload)
@@ -1070,6 +1116,54 @@ mod tests {
         let err = unsafe { branchi_init(path.as_ptr()) };
         assert!(!err.is_null());
         unsafe { branchi_free_string(err) };
+    }
+
+    #[test]
+    fn errors_include_their_cause() {
+        let cause = |text: &str| anyhow::Error::from(git2::Error::from_str(text));
+        let text = |error: anyhow::Error| error_text(&error);
+
+        let error = cause("connection refused").context("failed to fetch remote: origin");
+        assert_eq!(
+            text(error),
+            "failed to fetch remote: origin: connection refused"
+        );
+        // Login::finish puts the text of the same error in front.
+        let error = cause("host refused the login")
+            .context("failed to push branch: main")
+            .context("host refused the login");
+        assert_eq!(
+            text(error),
+            "host refused the login: failed to push branch: main"
+        );
+        let error = cause("reference not found").context("There is no commit yet.");
+        assert_eq!(text(error), "There is no commit yet.");
+
+        let hook = crate::hooks::HookFailed {
+            name: "pre-push".into(),
+            output: "line 1\nline 2".into(),
+        };
+        let expected = hook.to_string();
+        assert_eq!(text(hook.into()), expected);
+    }
+
+    #[test]
+    fn errors_hide_logins() {
+        for (text, shown) in [
+            (
+                "invalid URL: 'http://me:p@ss@host:8080'",
+                "invalid URL: 'http://host:8080'",
+            ),
+            (
+                "a https://token@h/r b http://x:y@z",
+                "a https://h/r b http://z",
+            ),
+            ("http://me:pa/ss@host:1", "http://host:1"),
+            ("https://h:8443/a@b", "https://h:8443/a@b"),
+            ("ssh to git@host:team/app", "ssh to git@host:team/app"),
+        ] {
+            assert_eq!(hide_logins(text), shown);
+        }
     }
 }
 
