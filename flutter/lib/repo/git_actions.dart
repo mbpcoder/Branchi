@@ -406,8 +406,8 @@ class GitActions {
 
     final errors = <String>[];
     for (final remote in remoteList) {
-      // The core fetches the remote named by the first path segment of a
-      // remote-tracking branch name, so `<remote>/HEAD` fetches all of it.
+      // The core takes `<remote>/HEAD` as the remote of that name, and
+      // fetches all of it.
       final remoteBranch = '${remote.name}/HEAD';
       final error = await Isolate.run(
         () => ffi.updateBranch(path, remoteBranch, isRemote: true),

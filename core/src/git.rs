@@ -708,8 +708,8 @@ impl GitRepo {
     }
 
     /// The remote branch matching local branch `name` and how far apart
-    /// they are: its upstream if set, else `<remote>/<name>` on the first
-    /// remote that has it (`origin` first).
+    /// they are: its upstream if set, else the branch of that name on the
+    /// first remote that has it (`origin` first).
     fn remote_counterpart(
         &self,
         branch: &git2::Branch,
@@ -731,7 +731,7 @@ impl GitRepo {
             remotes.sort_by_key(|r| r != "origin");
             remotes
                 .into_iter()
-                .map(|r| format!("{r}/{name}"))
+                .filter_map(|r| self.tracking_branch(&r, name))
                 .find(|candidate| {
                     self.repo
                         .find_branch(candidate, git2::BranchType::Remote)
@@ -751,6 +751,19 @@ impl GitRepo {
             .and_then(|(local, remote)| self.repo.graph_ahead_behind(local, remote).ok())
             .unwrap_or((0, 0));
         (Some(counterpart), ahead, behind)
+    }
+
+    /// Where `remote`'s branch `name` is stored here, e.g. `origin/main`.
+    fn tracking_branch(&self, remote: &str, name: &str) -> Option<String> {
+        let source = format!("refs/heads/{name}");
+        let remote = self.repo.find_remote(remote).ok()?;
+        let tracking = fetch_refspecs(&remote)
+            .filter(|spec| spec.src_matches(&source))
+            .find_map(|spec| {
+                let target = spec.transform(&source).ok()?;
+                Some(target.as_str()?.strip_prefix("refs/remotes/")?.to_string())
+            });
+        tracking
     }
 
     /// The branch other branches are checked against for "already merged":
@@ -1001,17 +1014,44 @@ impl GitRepo {
     }
 
     /// Splits `origin/feature/x` into the remote (`origin`) and the branch
-    /// on it (`feature/x`), matching the longest configured remote name.
+    /// on it (`feature/x`). The remotes' fetch refspecs decide, since they
+    /// can store a remote's branches under another name than its own; a
+    /// branch no refspec covers is matched by the longest remote name.
     fn split_remote_branch(&self, remote_branch: &str) -> Result<(String, String)> {
+        let tracking_ref = format!("refs/remotes/{remote_branch}");
+        let is_under = |remote: &str| {
+            remote_branch
+                .strip_prefix(remote)
+                .and_then(|rest| rest.strip_prefix('/'))
+                .is_some_and(|branch| !branch.is_empty())
+        };
         let remotes = self.repo.remotes()?;
+
+        let mut fetched = Vec::new();
+        for name in remotes.iter().flatten() {
+            let remote = self.repo.find_remote(name)?;
+            let source = fetch_refspecs(&remote)
+                .filter(|spec| spec.dst_matches(&tracking_ref))
+                .find_map(|spec| {
+                    let source = spec.rtransform(&tracking_ref).ok()?;
+                    Some(source.as_str()?.strip_prefix("refs/heads/")?.to_string())
+                });
+            if let Some(branch) = source {
+                fetched.push((name.to_string(), branch));
+            }
+        }
+        // Several remotes can store their branches in the same place.
+        if let Some(found) = fetched
+            .into_iter()
+            .max_by_key(|(name, _)| is_under(name).then_some(name.len()))
+        {
+            return Ok(found);
+        }
+
         remotes
             .iter()
             .flatten()
-            .filter(|remote| {
-                remote_branch.len() > remote.len() + 1
-                    && remote_branch.starts_with(remote)
-                    && remote_branch.as_bytes()[remote.len()] == b'/'
-            })
+            .filter(|remote| is_under(remote))
             .max_by_key(|remote| remote.len())
             .map(|remote| {
                 (
@@ -1089,12 +1129,17 @@ impl GitRepo {
 
     /// Fetches the remote that owns `remote_branch` (e.g. `origin` for
     /// `origin/feature`), refreshing its remote-tracking branches.
+    /// `<remote>/HEAD` always means the remote of that name.
     pub fn fetch_remote_for_branch(&self, remote_branch: &str) -> Result<()> {
-        let remote_name = remote_branch
-            .split('/')
-            .next()
-            .filter(|s| !s.is_empty())
-            .with_context(|| format!("invalid remote branch name: {remote_branch}"))?;
+        if let Some(name) = remote_branch.strip_suffix("/HEAD") {
+            if self.repo.find_remote(name).is_ok() {
+                return self.fetch_remote(name);
+            }
+        }
+        self.fetch_remote(&self.split_remote_branch(remote_branch)?.0)
+    }
+
+    fn fetch_remote(&self, remote_name: &str) -> Result<()> {
         let mut remote = self
             .repo
             .find_remote(remote_name)
@@ -1126,21 +1171,12 @@ impl GitRepo {
     /// branch has diverged from its upstream.
     pub fn update_branch(&self, name: &str) -> Result<()> {
         self.ensure_not_in_other_worktree(name)?;
-        let upstream_name = {
-            let branch = self
-                .repo
-                .find_branch(name, git2::BranchType::Local)
-                .with_context(|| format!("local branch not found: {name}"))?;
-            let upstream = branch
-                .upstream()
-                .with_context(|| format!("branch '{name}' has no upstream to update from"))?;
-            upstream
-                .name()?
-                .context("upstream branch has no name")?
-                .to_string()
-        };
-
-        self.fetch_remote_for_branch(&upstream_name)?;
+        self.repo
+            .find_branch(name, git2::BranchType::Local)
+            .with_context(|| format!("local branch not found: {name}"))?
+            .upstream()
+            .with_context(|| format!("branch '{name}' has no upstream to update from"))?;
+        self.fetch_remote(&self.upstream_remote(name)?)?;
 
         let mut branch = self.repo.find_branch(name, git2::BranchType::Local)?;
         let upstream = branch.upstream()?;
@@ -1235,7 +1271,7 @@ impl GitRepo {
             .context("branch reference has no name")?
             .to_string();
         let upstream = match self.upstream_name(name) {
-            Some(upstream) => Some(self.split_remote_branch(&upstream)?.0),
+            Some(_) => Some(self.upstream_remote(name)?),
             None => None,
         };
         let publish = upstream.is_none();
@@ -1267,6 +1303,20 @@ impl GitRepo {
         let branch = self.repo.find_branch(name, git2::BranchType::Local).ok()?;
         let upstream = branch.upstream().ok()?;
         upstream.name().ok().flatten().map(str::to_string)
+    }
+
+    /// The remote local branch `name` tracks a branch of
+    /// (`branch.<name>.remote`).
+    fn upstream_remote(&self, name: &str) -> Result<String> {
+        let remote = self
+            .repo
+            .branch_upstream_remote(&format!("refs/heads/{name}"))
+            .with_context(|| format!("branch '{name}' has no remote"))?;
+        let remote = remote.as_str().context("remote name is not valid UTF-8")?;
+        if remote == "." {
+            anyhow::bail!("branch '{name}' tracks a local branch, not one on a remote");
+        }
+        Ok(remote.to_string())
     }
 
     /// Where a new branch is published by default: `origin`, else the only
@@ -2005,6 +2055,17 @@ impl GitRepo {
     pub(crate) fn local_config(&self) -> Result<git2::Config> {
         Ok(self.repo.config()?.open_level(git2::ConfigLevel::Local)?)
     }
+}
+
+/// The refspecs of `remote` that say where fetched refs are stored, so not
+/// excluding ones (`^refs/heads/x`) or ones without a destination.
+fn fetch_refspecs<'a>(remote: &'a git2::Remote) -> impl Iterator<Item = git2::Refspec<'a>> {
+    remote.refspecs().filter(|spec| {
+        spec.direction() == git2::Direction::Fetch
+            && spec
+                .str()
+                .is_some_and(|text| !text.starts_with('^') && text.contains(':'))
+    })
 }
 
 /// The proxy used by repositories without one of their own (`http.proxy` in
@@ -2815,6 +2876,57 @@ mod tests {
         repo.stage("a.txt").unwrap();
         repo.unstage("a.txt").unwrap();
         assert!(repo.status().unwrap()[0].staged.is_none());
+    }
+
+    /// `remote.origin.fetch` can store the branches under another name than
+    /// the remote's, even one with dots or slashes.
+    #[test]
+    fn remote_branches_can_be_stored_under_another_name() {
+        for folder in ["git.example.i", "team/server"] {
+            let (_sd, server, _ld, local_repo) = remote_with_feature();
+            local_repo.add_remote("other", "/nowhere").unwrap();
+            let mut config = local_repo.local_config().unwrap();
+            config
+                .set_str(
+                    "remote.origin.fetch",
+                    &format!("+refs/heads/*:refs/remotes/{folder}/*"),
+                )
+                .unwrap();
+            local_repo.fetch_remote_for_branch("origin/HEAD").unwrap();
+            let master = format!("{folder}/master");
+            assert_eq!(
+                local_repo.upstream_name("master").as_deref(),
+                Some(master.as_str())
+            );
+
+            // Push, then pull the same commit back.
+            let before = local_repo.repo.head().unwrap().target().unwrap();
+            commit_all(&local_repo, "b");
+            let tip = local_repo.repo.head().unwrap().target().unwrap();
+            local_repo.push("master", None).unwrap();
+            assert_eq!(server.refname_to_id("refs/heads/master").unwrap(), tip);
+            let old = local_repo.repo.find_object(before, None).unwrap();
+            local_repo
+                .repo
+                .reset(&old, git2::ResetType::Hard, None)
+                .unwrap();
+            local_repo.update_branch("master").unwrap();
+            assert_eq!(local_repo.repo.head().unwrap().target(), Some(tip));
+
+            local_repo.fetch_remote_for_branch(&master).unwrap();
+
+            // Without an upstream it's still matched to its remote branch.
+            local_repo.create_branch("feature", None).unwrap();
+            let feature = format!("{folder}/feature");
+            let branches = local_repo.branches().unwrap();
+            let local = branches.iter().find(|b| b.name == "feature").unwrap();
+            assert!(!local.has_upstream);
+            assert_eq!(local.remote_counterpart.as_deref(), Some(feature.as_str()));
+
+            local_repo.delete_branch(&feature, true).unwrap();
+            assert!(server.refname_to_id("refs/heads/feature").is_err());
+            assert!(server.refname_to_id("refs/heads/master").is_ok());
+        }
     }
 
     #[test]
