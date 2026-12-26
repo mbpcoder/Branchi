@@ -1,11 +1,13 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n/app_locale.dart';
 import '../theme/app_theme.dart';
 import '../widgets/context_menu.dart';
 import 'branch_base_prefs.dart';
+import 'branch_pins.dart';
 import 'branch_rename.dart';
+import 'branch_sort.dart';
 import 'choose_remote.dart';
 import 'file_explorer.dart';
 import 'confirm_dialog.dart';
@@ -142,34 +144,11 @@ class BranchSidebar extends StatefulWidget {
   State<BranchSidebar> createState() => _BranchSidebarState();
 }
 
-/// How the sidebar orders branches within each group.
-enum BranchSort {
-  name,
-
-  /// Newest last commit first. (Git doesn't record when a branch was
-  /// created, so recent activity is the closest useful order.)
-  lastCommit,
-}
-
-/// Orders [branches] by [sort]; names break ties, case-insensitively.
-List<BranchEntry> sortBranches(List<BranchEntry> branches, BranchSort sort) {
-  int byName(BranchEntry a, BranchEntry b) =>
-      a.name.toLowerCase().compareTo(b.name.toLowerCase());
-  return List.of(branches)
-    ..sort((a, b) {
-      if (sort == BranchSort.lastCommit) {
-        final at = a.lastCommitTime;
-        final bt = b.lastCommitTime;
-        if (at != null && bt != null && at != bt) return bt.compareTo(at);
-        if ((at == null) != (bt == null)) return at == null ? 1 : -1;
-      }
-      return byName(a, b);
-    });
-}
-
 class _BranchSidebarState extends State<BranchSidebar> {
-  static const _sortKeyPrefix = 'branchi_branch_sort_';
-  BranchSort _sort = BranchSort.name;
+  BranchSort get _sort => BranchSortPrefs.sort.value;
+
+  /// Pinned branches, as [BranchPins.refOf].
+  Set<String> _pins = {};
 
   /// The chosen base branch for this repo, or null for the default.
   String? _compareBase;
@@ -188,46 +167,58 @@ class _BranchSidebarState extends State<BranchSidebar> {
   @override
   void initState() {
     super.initState();
-    _loadSort();
+    _readBranches();
+    BranchSortPrefs.sort.addListener(_onSortChanged);
+    BranchSortPrefs.load();
+    _loadBase();
+    _loadPins();
   }
 
   @override
   void didUpdateWidget(covariant BranchSidebar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.repoPath != widget.repoPath) _loadSort();
+    _readBranches();
+    if (oldWidget.repoPath != widget.repoPath) {
+      _pins = {};
+      _loadBase();
+    }
+    // A rename may have moved a pin.
+    if (oldWidget.repoPath != widget.repoPath ||
+        !identical(oldWidget.branches, widget.branches)) {
+      _loadPins();
+    }
   }
 
-  Future<void> _loadSort() async {
+  void _onSortChanged() => setState(() {});
+
+  Future<void> _loadBase() async {
     final repo = widget.repoPath;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getString(_sortKeyPrefix + repo);
-      final base = await BranchBasePrefs.load(repo);
-      if (!mounted || repo != widget.repoPath) return;
-      setState(() {
-        _compareBase = base;
-        _sort = BranchSort.values.firstWhere(
-          (v) => v.name == saved,
-          orElse: () => BranchSort.name,
-        );
-      });
-    } catch (_) {
-      // Keep the default order.
-    }
+    final base = await BranchBasePrefs.load(repo);
+    if (!mounted || repo != widget.repoPath) return;
+    setState(() => _compareBase = base);
   }
 
-  Future<void> _setSort(BranchSort sort) async {
-    setState(() => _sort = sort);
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_sortKeyPrefix + widget.repoPath, sort.name);
-    } catch (_) {
-      // Applies for now; not remembered.
-    }
+  Future<void> _loadPins() async {
+    final repo = widget.repoPath;
+    final pins = await BranchPins.load(repo);
+    if (!mounted || repo != widget.repoPath || setEquals(pins, _pins)) return;
+    setState(() => _pins = pins);
+  }
+
+  bool _isPinned(BranchEntry branch) =>
+      _pins.contains(BranchPins.refOf(branch));
+
+  Future<void> _setPinned(BranchEntry branch, bool pinned) async {
+    final repo = widget.repoPath;
+    final pins =
+        await BranchPins.set(repo, BranchPins.refOf(branch), pinned: pinned);
+    if (!mounted || repo != widget.repoPath) return;
+    setState(() => _pins = pins);
   }
 
   @override
   void dispose() {
+    BranchSortPrefs.sort.removeListener(_onSortChanged);
     _searchController.dispose();
     super.dispose();
   }
@@ -336,6 +327,7 @@ class _BranchSidebarState extends State<BranchSidebar> {
   /// server. A local branch with commits its base lacks needs a second,
   /// explicit confirmation, since deleting it loses them.
   Future<void> _delete(BranchEntry branch) async {
+    final repo = widget.repoPath;
     final confirmed = await confirmDanger(
       context,
       title: branch.isRemote
@@ -382,10 +374,14 @@ class _BranchSidebarState extends State<BranchSidebar> {
     }
 
     final result = await GitActions.deleteBranch(
-      widget.repoPath,
+      repo,
       branch.name,
       isRemote: branch.isRemote,
     );
+    // A new branch of that name shouldn't start out pinned.
+    if (result.isSuccess) {
+      await BranchPins.set(repo, BranchPins.refOf(branch), pinned: false);
+    }
     if (!mounted) return;
     if (result.isSuccess) {
       widget.onChanged();
@@ -613,6 +609,7 @@ class _BranchSidebarState extends State<BranchSidebar> {
         : null;
     final hasMergeItems =
         canMergeIn || base != null || mergeBaseInto != null;
+    final pinned = _isPinned(branch);
     final action = await showContextMenu<String>(
       context,
       position,
@@ -626,6 +623,10 @@ class _BranchSidebarState extends State<BranchSidebar> {
             value: 'history',
             child: Text(translate('history_show')),
           ),
+        PopupMenuItem(
+          value: 'pin',
+          child: Text(translate(pinned ? 'branch_unpin' : 'branch_pin')),
+        ),
         if (hasMergeItems) const PopupMenuDivider(),
         if (canMergeIn)
           PopupMenuItem(
@@ -716,6 +717,9 @@ class _BranchSidebarState extends State<BranchSidebar> {
           branch.name,
         );
         break;
+      case 'pin':
+        await _setPinned(branch, !pinned);
+        break;
       case 'merge':
         await _merge(branch.name);
         break;
@@ -792,10 +796,10 @@ class _BranchSidebarState extends State<BranchSidebar> {
     if (!mounted || action == null) return;
     switch (action) {
       case 'sort_name':
-        await _setSort(BranchSort.name);
+        await BranchSortPrefs.save(BranchSort.name);
         break;
       case 'sort_last_commit':
-        await _setSort(BranchSort.lastCommit);
+        await BranchSortPrefs.save(BranchSort.lastCommit);
         break;
       case 'compare_base':
         await _chooseCompareBase();
@@ -820,11 +824,7 @@ class _BranchSidebarState extends State<BranchSidebar> {
   }
 
   /// Remote names ("origin") seen in the branch list.
-  Set<String> get _remoteNames => {
-        for (final branch in widget.branches)
-          if (branch.isRemote && branch.name.contains('/'))
-            branch.name.substring(0, branch.name.indexOf('/')),
-      };
+  Set<String> _remoteNames = {};
 
   /// The branch local branches are compared with, as shown ("main" for
   /// "origin/main"), or null when nothing is compared.
@@ -903,11 +903,18 @@ class _BranchSidebarState extends State<BranchSidebar> {
   }
 
   /// The base the loaded branches were compared with.
-  String? get _currentBase {
-    for (final branch in widget.branches) {
-      if (branch.base != null) return branch.base;
-    }
-    return null;
+  String? _currentBase;
+
+  /// Reads both from the branch list, once: every row needs them, and
+  /// there can be thousands.
+  void _readBranches() {
+    _remoteNames = {
+      for (final branch in widget.branches)
+        if (branch.isRemote && branch.name.contains('/'))
+          branch.name.substring(0, branch.name.indexOf('/')),
+    };
+    _currentBase =
+        widget.branches.where((b) => b.base != null).firstOrNull?.base;
   }
 
   /// Folders stay open while searching, so every match is visible.
@@ -918,6 +925,29 @@ class _BranchSidebarState extends State<BranchSidebar> {
         if (!_collapsed.remove(key)) _collapsed.add(key);
       });
 
+  /// Rows for [branches], which are in order: the pinned ones first with
+  /// their whole [pathOf], outside of any folder, then the others as a tree.
+  List<Widget> _branchRows(
+    List<BranchEntry> branches,
+    String Function(BranchEntry) pathOf, {
+    required String key,
+    required int depth,
+  }) {
+    final pinned = <BranchEntry>[];
+    final others = <BranchEntry>[];
+    for (final branch in branches) {
+      (_isPinned(branch) ? pinned : others).add(branch);
+    }
+    return [
+      for (final branch in pinned)
+        Padding(
+          padding: EdgeInsetsDirectional.only(start: depth * _treeIndent),
+          child: _buildBranchRow(branch, label: pathOf(branch), pinned: true),
+        ),
+      ..._treeRows(_BranchFolder.of(others, pathOf), key: key, depth: depth),
+    ];
+  }
+
   /// Rows for [folder]: its sub-folders first, then its branches, each
   /// indented by [depth]. [key] prefixes the folder keys in [_collapsed].
   List<Widget> _treeRows(
@@ -925,8 +955,11 @@ class _BranchSidebarState extends State<BranchSidebar> {
     required String key,
     required int depth,
   }) {
-    final names = folder.folders.keys.toList()
-      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    final names = folder.folders.keys.toList();
+    // By last commit, they are in the order of their newest branch already.
+    if (_sort == BranchSort.name) {
+      names.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    }
     return [
       for (final name in names) ...[
         _FolderRow(
@@ -952,10 +985,15 @@ class _BranchSidebarState extends State<BranchSidebar> {
     ];
   }
 
-  Widget _buildBranchRow(BranchEntry branch, {String? label}) {
+  Widget _buildBranchRow(
+    BranchEntry branch, {
+    required String label,
+    bool pinned = false,
+  }) {
     return _BranchTile(
       branch: branch,
-      label: label ?? branch.name,
+      label: label,
+      pinned: pinned,
       baseLabel: _baseLabel(branch.base),
       isBase: !branch.isRemote &&
           _currentBase != null &&
@@ -1098,8 +1136,9 @@ class _BranchSidebarState extends State<BranchSidebar> {
               ),
             ),
           if (_localExpanded)
-            ..._treeRows(
-              _BranchFolder.of(local, (branch) => branch.name),
+            ..._branchRows(
+              local,
+              (branch) => branch.name,
               key: 'local:',
               depth: 0,
             ),
@@ -1127,11 +1166,9 @@ class _BranchSidebarState extends State<BranchSidebar> {
                   onToggle: () => _toggleFolder('remote:${entry.key}'),
                 ),
                 if (_isExpanded('remote:${entry.key}'))
-                  ..._treeRows(
-                    _BranchFolder.of(
-                      entry.value,
-                      (branch) => _shortRemoteName(branch.name),
-                    ),
+                  ..._branchRows(
+                    entry.value,
+                    (branch) => _shortRemoteName(branch.name),
                     key: 'remote:${entry.key}/',
                     depth: 1,
                   ),
@@ -1325,6 +1362,7 @@ class _BranchTile extends StatelessWidget {
     required this.label,
     this.baseLabel,
     this.isBase = false,
+    this.pinned = false,
     required this.onDoubleTap,
     required this.onSecondaryTapDown,
   });
@@ -1338,6 +1376,7 @@ class _BranchTile extends StatelessWidget {
 
   /// Whether this is the branch the others are compared with.
   final bool isBase;
+  final bool pinned;
   final VoidCallback onDoubleTap;
   final ValueChanged<Offset> onSecondaryTapDown;
 
@@ -1375,6 +1414,11 @@ class _BranchTile extends StatelessWidget {
       label,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
+      // Branch names read left to right, also in RTL.
+      textDirection: TextDirection.ltr,
+      textAlign: Directionality.of(context) == TextDirection.rtl
+          ? TextAlign.right
+          : TextAlign.left,
       style: TextStyle(
         fontSize: 13,
         color: branch.isMerged ? b.mod : (current ? b.fg : b.muted),
@@ -1422,6 +1466,17 @@ class _BranchTile extends StatelessWidget {
                           Row(
                             children: [
                               Expanded(child: name),
+                              if (pinned) ...[
+                                const SizedBox(width: 6),
+                                Tooltip(
+                                  message: translate('branch_pinned'),
+                                  child: Icon(
+                                    Icons.push_pin,
+                                    size: 12,
+                                    color: b.muted,
+                                  ),
+                                ),
+                              ],
                               if (isBase) ...[
                                 const SizedBox(width: 6),
                                 _BaseBadge(),
