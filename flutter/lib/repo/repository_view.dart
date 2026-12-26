@@ -20,6 +20,8 @@ import 'image_diff.dart';
 import 'git_ffi.dart';
 import 'hooks/hook_failure.dart';
 import 'interactive_rebase.dart';
+import 'lfs/lfs_banner.dart';
+import 'lfs/lfs_dialog.dart';
 import 'merge.dart';
 import 'changes/commit_selection.dart';
 import 'changes/discard_dialog.dart';
@@ -1285,7 +1287,16 @@ class RepositoryViewState extends State<RepositoryView> {
         onLanguageChanged: widget.onLanguageChanged,
       );
     }
-    return _buildGitView(context);
+    return Column(
+      children: [
+        LfsBanner(
+          repo: widget.path,
+          status: _status,
+          onDownloaded: () => unawaited(_loadStatus()),
+        ),
+        Expanded(child: _buildGitView(context)),
+      ],
+    );
   }
 
   Map<String, List<String>> get _tagsByCommit {
@@ -1331,6 +1342,12 @@ class RepositoryViewState extends State<RepositoryView> {
         onCommitAndPush: _commitAndPush,
         onOpenFile: (entry) => _openFileInEditor(entry.path),
         onShowHistory: (entry) => unawaited(_showFileHistory(entry.path)),
+        onTrackInLfs: (entry) => unawaited(showLfsDialog(
+          context,
+          repo: widget.path,
+          file: entry.path,
+          onChanged: () => unawaited(_loadStatus()),
+        )),
         onRefresh: () => unawaited(_loadStatus()),
         lastCommit: _lastCommit,
         onAmend: _amend,

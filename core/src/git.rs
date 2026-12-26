@@ -347,6 +347,7 @@ impl From<Repository> for GitRepo {
 
 impl GitRepo {
     fn new(repo: Repository) -> Self {
+        crate::lfs::register();
         Self {
             repo,
             skip_hooks: false,
@@ -375,6 +376,7 @@ impl GitRepo {
     /// config yet. Without this a private HTTPS repo fails
     /// with a 401.
     pub fn clone(url: &str, path: impl AsRef<Path>) -> Result<Self> {
+        crate::lfs::register();
         let config = git2::Config::open_default().ok();
 
         let proxy = Proxy::find(config.as_ref(), None, url)?;
@@ -963,6 +965,7 @@ impl GitRepo {
     pub(crate) fn add_to_index(&self, index: &mut git2::Index, path: &str) -> Result<Vec<String>> {
         use std::io::ErrorKind;
 
+        let _storing = crate::lfs::storing();
         let workdir = self.repo.workdir().context("repository has no files")?;
         let name = path.trim_end_matches('/');
         let full = workdir.join(name);
@@ -2408,7 +2411,7 @@ fn is_socks_url(url: &str) -> bool {
 /// The proxy setting that applies to `url`, looked up in the same places
 /// and order as libgit2: `remote.<name>.proxy`, `http.<url>.proxy` (the
 /// longest match), `http.proxy`, then the environment.
-fn configured_proxy(
+pub(crate) fn configured_proxy(
     config: Option<&git2::Config>,
     remote: Option<&str>,
     url: &str,

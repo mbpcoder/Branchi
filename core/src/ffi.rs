@@ -1447,6 +1447,66 @@ unsafe fn json_result<T: Serialize>(
     result_to_json_c_string(GitRepo::open(&path).and_then(|mut repo| run(&mut repo)))
 }
 
+/// How the repository uses Git LFS: `{"ok": LfsState}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `path` must be a valid, NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_lfs_state(path: *const c_char) -> *mut c_char {
+    json_result(path, |repo| repo.lfs_state())
+}
+
+/// The files kept in Git LFS: `{"ok": [LfsPattern]}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `path` must be a valid, NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_lfs_patterns(path: *const c_char) -> *mut c_char {
+    json_result(path, |repo| repo.lfs_patterns())
+}
+
+/// Keeps files like `pattern` in Git LFS, or with `exact` the file of that
+/// name. Returns null on success, or an error message.
+///
+/// # Safety
+/// All strings must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_lfs_track(
+    path: *const c_char,
+    pattern: *const c_char,
+    exact: bool,
+) -> *mut c_char {
+    let (path, pattern) = (c_str_to_string(path), c_str_to_string(pattern));
+    result_to_c_string(GitRepo::open(&path).and_then(|repo| repo.lfs_track(&pattern, exact)))
+}
+
+/// Removes `pattern` from the `.gitattributes` `file`. Returns null on
+/// success, or an error message.
+///
+/// # Safety
+/// All arguments must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_lfs_untrack(
+    path: *const c_char,
+    pattern: *const c_char,
+    file: *const c_char,
+) -> *mut c_char {
+    let (path, pattern) = (c_str_to_string(path), c_str_to_string(pattern));
+    let file = c_str_to_string(file);
+    result_to_c_string(GitRepo::open(&path).and_then(|repo| repo.lfs_untrack(&pattern, &file)))
+}
+
+/// Downloads the Git LFS files that are missing. Returns null on success, or
+/// an error message.
+///
+/// # Safety
+/// `path` must be a valid, NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_lfs_download(path: *const c_char) -> *mut c_char {
+    let path = c_str_to_string(path);
+    result_to_c_string(GitRepo::open(&path).and_then(|repo| repo.lfs_download()))
+}
+
 /// Every stash, newest first: `{"ok": [StashEntry]}` or `{"error": "..."}`.
 ///
 /// # Safety

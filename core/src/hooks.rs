@@ -352,10 +352,15 @@ impl GitRepo {
     /// Runs `pre-push` for pushing `refname` to the same name on
     /// `remote_name`.
     pub(crate) fn before_push(&self, remote_name: &str, refname: &str) -> Result<()> {
-        if self.hook_to_run("pre-push").is_none() {
+        let local = self.repo.refname_to_id(refname)?;
+        // Also without its hook, or the files would be missing there.
+        self.lfs_upload(remote_name, refname, local)?;
+        let Some(hook) = self.hook_to_run("pre-push") else {
+            return Ok(());
+        };
+        if fs::read_to_string(hook).is_ok_and(|text| crate::lfs::is_lfs_hook(&text)) {
             return Ok(());
         }
-        let local = self.repo.refname_to_id(refname)?;
         // Asked for in a connection of its own: a server may not wait until
         // the hook is done.
         let there = self

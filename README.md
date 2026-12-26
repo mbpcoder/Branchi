@@ -40,6 +40,7 @@ GitHub Desktop, GitKraken or TortoiseGit, give Branchi a try.
   - [Submodules](#submodules)
   - [Git hooks](#git-hooks)
   - [Signed commits and tags](#signed-commits-and-tags)
+  - [Git LFS](#git-lfs)
   - [Pull, push and auto-pull](#pull-push-and-auto-pull)
   - [Tabs for many repositories](#tabs-for-many-repositories)
   - [Update all repositories in a folder](#update-all-repositories-in-a-folder)
@@ -108,6 +109,7 @@ That is what Branchi is being built for.
   each repository can use its own account
 - SSH through your own `ssh`, so `~/.ssh/config` and hardware keys work: create
   keys, choose one per host or repository, enter a passphrase once per session
+- Git LFS: large files are committed, checked out, pushed and pulled as such
 - Signed commits and tags, with GPG or SSH keys, using git's own settings
 - HTTP, HTTPS or SOCKS5 proxy (e.g. `ssh -D`) for git, for all repositories, one repository
   or a single remote
@@ -301,6 +303,17 @@ reverting, cherry-picking and rebasing. Tags are signed if they have a message.
 If signing fails, nothing is committed; you see why, and can go on without a
 signature. This needs `gpg` or `ssh-keygen` on your computer, on Windows with
 [Git for Windows](https://gitforwindows.org). X.509 signatures aren't supported.
+
+### Git LFS
+Repositories with [Git LFS](https://git-lfs.com) work as in a terminal: Branchi
+commits the pointers, uploads the files with a push, and downloads missing ones
+after a clone, pull or checkout. To keep more files in it, right-click one in
+**Changes** and choose **Keep in Git LFS…**, or open **Git LFS** in the toolbar.
+Commits made before that stay as they are.
+
+This needs `git-lfs`, which comes with [Git for Windows](https://gitforwindows.org).
+Without it, changes to files in Git LFS can't be committed, so a large file never
+ends up in git by accident. File locks aren't supported.
 
 ### Pull, push and auto-pull
 Fetch, pull and push from the top bar. Pushing a new branch publishes it: it

@@ -90,6 +90,7 @@ class WorkingChangesDetail extends StatefulWidget {
     required this.onCommitAndPush,
     required this.onOpenFile,
     this.onShowHistory,
+    this.onTrackInLfs,
     required this.onRefresh,
     this.branchName,
     required this.selection,
@@ -168,6 +169,9 @@ class WorkingChangesDetail extends StatefulWidget {
   final Future<List<String>> Function(String folder) loadIgnoredFolder;
   final ValueChanged<StatusEntry> onOpenFile;
   final ValueChanged<StatusEntry>? onShowHistory;
+
+  /// Offers to keep files like this one in Git LFS.
+  final void Function(StatusEntry entry)? onTrackInLfs;
   final VoidCallback onRefresh;
 
   /// The checked-out branch, shown on the commit button ("Commit to main").
@@ -661,6 +665,11 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
         if (entry.unstaged != null && section != _Section.ignored)
           PopupMenuItem(
               value: 'revert', child: Text(translate('changes_discard'))),
+        if (widget.onTrackInLfs != null &&
+            section != _Section.ignored &&
+            entry.staged != FileChangeStatus.deleted &&
+            entry.unstaged != FileChangeStatus.deleted)
+          PopupMenuItem(value: 'lfs', child: Text(translate('lfs_track_file'))),
         if (ticked.length > 1)
           PopupMenuItem(
             value: 'discard_selected',
@@ -676,6 +685,8 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
         widget.onOpenFile(entry);
       case 'history':
         widget.onShowHistory!(entry);
+      case 'lfs':
+        widget.onTrackInLfs!(entry);
       case 'stage':
         await widget.onStage(entry);
       case 'unstage':
