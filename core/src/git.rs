@@ -2119,6 +2119,7 @@ fn configured_proxy(
     }
 
     let (scheme, rest) = url.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
     if scheme != "http" && scheme != "https" {
         return None;
     }
@@ -3705,6 +3706,9 @@ mod tests {
             config.set_str(key, value).unwrap();
             assert_eq!(find(&config).as_deref(), Some(value));
         }
+        let url = "HTTPS://git.example/app.git";
+        let proxy = configured_proxy(Some(&config), None, url);
+        assert_eq!(proxy.as_deref(), Some("socks5://host"));
     }
 
     #[test]
