@@ -349,6 +349,8 @@ const Map<String, String> ruTranslations = {
   'stage_lines': 'Индексировать строки: {count}',
   'unstage_lines': 'Убрать из индекса строки: {count}',
   'pick_lines_hint': 'Щёлкайте по номерам, чтобы выбрать строки, Shift+щелчок — диапазон',
+  'diff_side_by_side': 'Рядом, если хватает места',
+  'diff_wrap_lines': 'Переносить длинные строки',
   'commit_amend': 'Исправить коммит…',
   'commit_undo': 'Отменить коммит',
   'commit_revert': 'Создать обратный коммит (revert)',

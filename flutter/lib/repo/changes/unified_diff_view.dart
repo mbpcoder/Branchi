@@ -5,96 +5,14 @@ import 'package:flutter/material.dart';
 import '../../l10n/app_locale.dart';
 import '../../theme/app_theme.dart';
 import 'code_width.dart';
+import 'diff_view_options.dart';
+import 'parsed_diff.dart';
 
-enum DiffLineKind { context, add, del }
-
-class DiffLine {
-  const DiffLine(this.kind, this.number, this.text);
-
-  final DiffLineKind kind;
-
-  /// New-side line number for context/added lines, old-side for deletions.
-  final int? number;
-  final String text;
-}
-
-class DiffHunk {
-  DiffHunk(this.header);
-
-  final String header;
-  final List<DiffLine> lines = [];
-
-  Iterable<DiffLine> get changedLines =>
-      lines.where((line) => line.kind != DiffLineKind.context);
-}
-
-/// A unified diff (`git diff` style patch) parsed into hunks.
-class ParsedDiff {
-  ParsedDiff._(this.hunks, this.additions, this.deletions, this.isBinary)
-      : columns = hunks.fold(0, (widest, hunk) {
-          for (final line in hunk.lines) {
-            widest = math.max(widest, codeColumns(line.text));
-          }
-          return math.max(widest, codeColumns(hunk.header));
-        });
-
-  factory ParsedDiff.parse(String patch) {
-    final hunks = <DiffHunk>[];
-    var additions = 0;
-    var deletions = 0;
-    var isBinary = false;
-    DiffHunk? current;
-    var oldN = 0;
-    var newN = 0;
-    final header = RegExp(r'^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@');
-
-    for (final raw in patch.split('\n')) {
-      final line = raw.endsWith('\r') ? raw.substring(0, raw.length - 1) : raw;
-      final match = header.firstMatch(line);
-      if (match != null) {
-        oldN = int.parse(match.group(1)!);
-        newN = int.parse(match.group(2)!);
-        current = DiffHunk(line);
-        hunks.add(current);
-        continue;
-      }
-      if (current == null) {
-        if (line.startsWith('Binary files') || line.startsWith('GIT binary')) {
-          isBinary = true;
-        }
-        continue;
-      }
-      if (line.startsWith('+')) {
-        current.lines.add(DiffLine(DiffLineKind.add, newN++, line.substring(1)));
-        additions++;
-      } else if (line.startsWith('-')) {
-        current.lines.add(DiffLine(DiffLineKind.del, oldN++, line.substring(1)));
-        deletions++;
-      } else if (line.startsWith(' ')) {
-        current.lines
-            .add(DiffLine(DiffLineKind.context, newN, line.substring(1)));
-        oldN++;
-        newN++;
-      } else if (line.startsWith('diff --git')) {
-        // Start of another file's patch: stop attaching lines to this hunk.
-        current = null;
-      }
-      // "\ No newline at end of file" and trailing blanks are skipped.
-    }
-    return ParsedDiff._(hunks, additions, deletions, isBinary);
-  }
-
-  final List<DiffHunk> hunks;
-  final int additions;
-  final int deletions;
-  final bool isBinary;
-
-  /// Room for the longest line, in characters of a monospaced font.
-  final int columns;
-}
+export 'parsed_diff.dart';
 
 /// Renders a [ParsedDiff] as a stack of bordered, 8px-radius hunk boxes with
-/// a muted header row, a line-number gutter and tinted +/− rows.
+/// a muted header row, a line-number gutter and tinted +/− rows. As chosen in
+/// [DiffViewOptions], old and new lines are in one column or side by side.
 ///
 /// Every header and line is a row of one list, so only those on screen are
 /// built: a new file is a single hunk, however long it is.
@@ -106,6 +24,8 @@ class UnifiedDiffView extends StatefulWidget {
     this.onPick,
     this.hunkAction,
     this.onHunk,
+    this.framed = true,
+    this.padding = const EdgeInsets.symmetric(horizontal: 32, vertical: 20),
   });
 
   final ParsedDiff diff;
@@ -118,12 +38,46 @@ class UnifiedDiffView extends StatefulWidget {
   final String? hunkAction;
   final ValueChanged<DiffHunk>? onHunk;
 
+  /// Whether each hunk has a box of its own; otherwise they follow each other
+  /// without a gap.
+  final bool framed;
+  final EdgeInsets padding;
+
   @override
   State<UnifiedDiffView> createState() => _UnifiedDiffViewState();
 }
 
-/// A hunk's header, or one of its lines.
-typedef _Row = ({DiffHunk hunk, DiffLine? line, bool isLast});
+/// A hunk's header, or one of its lines: [line] in one column, [pair] side by
+/// side.
+typedef _Row = ({DiffHunk hunk, DiffLine? line, DiffPair? pair, bool isLast});
+
+/// The sizes that a build of the view goes by.
+class _Metrics {
+  const _Metrics({
+    required this.style,
+    required this.lineHeight,
+    required this.gutter,
+    required this.half,
+    required this.code,
+    required this.text,
+    required this.wrap,
+  });
+
+  final TextStyle style;
+  final double lineHeight;
+
+  /// Width of the line numbers.
+  final double gutter;
+
+  /// Width of the old side; null in one column.
+  final double? half;
+
+  /// Room for the code of a line, and the width its text is laid out in,
+  /// which is more when long lines are scrolled.
+  final double code;
+  final double text;
+  final bool wrap;
+}
 
 class _UnifiedDiffViewState extends State<UnifiedDiffView> {
   /// "Select all" only reaches rows that are built, so diffs up to this
@@ -131,38 +85,143 @@ class _UnifiedDiffViewState extends State<UnifiedDiffView> {
   static const int _maxBuiltRows = 300;
 
   static const double _fontSize = 12;
-  static const double _gutterWidth = 44;
+  static const double _minGutterWidth = 44;
   static const double _signWidth = 16;
   static const double _padding = 12;
   static const double _gap = 16;
   static const Radius _radius = Radius.circular(8);
 
+  /// Room for code that each of two sides needs, in characters.
+  static const int _minSideColumns = 30;
+
   final ScrollController _vertical = ScrollController();
   final ScrollController _horizontal = ScrollController();
-  late List<_Row> _rows;
 
-  @override
-  void initState() {
-    super.initState();
-    _layOutRows();
-  }
+  List<_Row> _rows = const [];
+  (ParsedDiff, bool)? _rowsOf;
 
-  @override
-  void didUpdateWidget(covariant UnifiedDiffView oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(widget.diff, oldWidget.diff)) _layOutRows();
-  }
+  /// Heights of the rows with wrapped lines, measured when first needed, and
+  /// what they were measured for.
+  List<double?> _heights = const [];
+  Object? _heightsOf;
 
-  void _layOutRows() => _rows = [
-        for (final hunk in widget.diff.hunks) ...[
-          (hunk: hunk, line: null, isLast: hunk.lines.isEmpty),
+  /// Height of all rows; estimated where they aren't measured yet.
+  double _rowsHeight = 0;
+  late TextStyle _measureStyle;
+  late double _charWidth;
+  final TextPainter _painter = TextPainter(textDirection: TextDirection.ltr);
+
+  /// The side that was last pressed. Only its text can be selected, so a
+  /// copy doesn't mix old and new lines.
+  bool _isOldActive = false;
+
+  void _layOutRows({required bool sideBySide}) {
+    if (_rowsOf case (final diff, final wasSideBySide)
+        when identical(diff, widget.diff) && wasSideBySide == sideBySide) {
+      return;
+    }
+    _rowsOf = (widget.diff, sideBySide);
+    _rows = [
+      for (final hunk in widget.diff.hunks) ...[
+        if (hunk.header.isNotEmpty)
+          (hunk: hunk, line: null, pair: null, isLast: hunk.lines.isEmpty),
+        if (sideBySide)
+          for (final (i, pair) in hunk.pairs.indexed)
+            (
+              hunk: hunk,
+              line: null,
+              pair: pair,
+              isLast: i == hunk.pairs.length - 1,
+            )
+        else
           for (final (i, line) in hunk.lines.indexed)
-            (hunk: hunk, line: line, isLast: i == hunk.lines.length - 1),
-        ],
-      ];
+            (
+              hunk: hunk,
+              line: line,
+              pair: null,
+              isLast: i == hunk.lines.length - 1,
+            ),
+      ],
+    ];
+    _heightsOf = null;
+  }
+
+  /// Gets [_heightOf] ready for the rows laid out with [m].
+  void _layOutHeights(BuildContext context, _Metrics m) {
+    final base = DefaultTextStyle.of(context).style.merge(m.style);
+    final scaler = MediaQuery.textScalerOf(context);
+    final locale = Localizations.maybeLocaleOf(context);
+    final bold = MediaQuery.boldTextOf(context);
+    final key = (_rows, base, scaler, locale, bold, m.text, m.wrap);
+    if (_heightsOf == key) return;
+    _heightsOf = key;
+    _painter
+      ..textScaler = scaler
+      ..locale = locale;
+    _measureStyle =
+        bold ? base.copyWith(fontWeight: FontWeight.bold) : base;
+    _heights = m.wrap ? List.filled(_rows.length, null) : const [];
+    _rowsHeight = 0;
+    for (var i = 0; i < _rows.length; i++) {
+      _rowsHeight += _estimateOf(i, m);
+    }
+    if (m.wrap && _rows.length <= _maxBuiltRows) {
+      for (var i = 0; i < _rows.length; i++) {
+        _heightOf(i, m);
+      }
+    }
+  }
+
+  /// What a row has in height besides its text.
+  double _frameHeight(int index) {
+    if (!widget.framed) return 0;
+    final row = _rows[index];
+    final isHeader = row.line == null && row.pair == null;
+    return (isHeader ? 9 + (index == 0 ? 0 : _gap) : 0) + (row.isLast ? 1 : 0);
+  }
+
+  /// A row's height by its number of characters, which is quick to tell.
+  double _estimateOf(int index, _Metrics m) {
+    var lines = 1;
+    if (m.wrap) {
+      final row = _rows[index];
+      final length = math.max(
+        row.line?.text.length ?? 0,
+        math.max(row.pair?.old?.text.length ?? 0, row.pair?.now?.text.length ?? 0),
+      );
+      lines = math.max(1, (length * _charWidth / m.text).ceil());
+    }
+    return _frameHeight(index) + lines * m.lineHeight;
+  }
+
+  double _heightOf(int index, _Metrics m) {
+    if (!m.wrap) return _frameHeight(index) + m.lineHeight;
+    final known = _heights[index];
+    if (known != null) return known;
+    final row = _rows[index];
+    var text = m.lineHeight;
+    for (final line in {row.line, row.pair?.old, row.pair?.now}) {
+      if (line != null) text = math.max(text, _textHeight(line.text, m));
+    }
+    final height = _frameHeight(index) + text;
+    _rowsHeight += height - _estimateOf(index, m);
+    return _heights[index] = height;
+  }
+
+  double _textHeight(String text, _Metrics m) {
+    // Most lines are short, which needs no measuring. Others may use a wider
+    // font than expected, see [codeColumns].
+    final columns = codeColumns(text);
+    if (columns == text.length && columns * _charWidth <= m.text) return 0;
+    _painter
+      ..text = TextSpan(text: text, style: _measureStyle)
+      ..layout(maxWidth: m.text);
+    return _painter.height.ceilToDouble();
+  }
 
   @override
   void dispose() {
+    _painter.dispose();
     _vertical.dispose();
     _horizontal.dispose();
     super.dispose();
@@ -180,27 +239,6 @@ class _UnifiedDiffViewState extends State<UnifiedDiffView> {
         ),
       );
     }
-    final style = b.mono(fontSize: _fontSize, height: 22 / _fontSize);
-    final scaler = MediaQuery.textScalerOf(context);
-    final lineHeight = (scaler.scale(_fontSize) * 22 / _fontSize).ceilToDouble();
-    final linesWidth = _gutterWidth +
-        _signWidth +
-        diff.columns * codeCharWidth(context, style) +
-        2 * _padding;
-
-    double heightOf(int index) {
-      final row = _rows[index];
-      return (row.line == null
-              ? lineHeight + 9 + (index == 0 ? 0 : _gap)
-              : lineHeight) +
-          (row.isLast ? 1 : 0);
-    }
-
-    var rowsHeight = 0.0;
-    for (var i = 0; i < _rows.length; i++) {
-      rowsHeight += heightOf(i);
-    }
-
     return SelectionArea(
       child: Scrollbar(
         controller: _vertical,
@@ -212,37 +250,18 @@ class _UnifiedDiffViewState extends State<UnifiedDiffView> {
             behavior:
                 ScrollConfiguration.of(context).copyWith(scrollbars: false),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 32),
+              padding: EdgeInsets.only(
+                left: widget.padding.left,
+                right: widget.padding.right,
+              ),
               child: Directionality(
                 // Code is always laid out left-to-right, even in RTL locales.
                 textDirection: TextDirection.ltr,
-                child: LayoutBuilder(
-                  builder: (context, constraints) => SingleChildScrollView(
-                    controller: _horizontal,
-                    scrollDirection: Axis.horizontal,
-                    child: SizedBox(
-                      width: math.max(constraints.maxWidth, linesWidth),
-                      child: ListView.custom(
-                        controller: _vertical,
-                        padding: const EdgeInsets.symmetric(vertical: 20),
-                        // ignore: deprecated_member_use
-                        cacheExtent:
-                            _rows.length <= _maxBuiltRows ? rowsHeight : null,
-                        itemExtentBuilder: (index, _) =>
-                            index < _rows.length ? heightOf(index) : null,
-                        childrenDelegate: _RowsDelegate(
-                          (context, index) {
-                            final row = _rows[index];
-                            final line = row.line;
-                            return line == null
-                                ? _header(b, style, row, isFirst: index == 0)
-                                : _line(b, style, line, isLast: row.isLast);
-                          },
-                          childCount: _rows.length,
-                          height: rowsHeight,
-                        ),
-                      ),
-                    ),
+                child: ListenableBuilder(
+                  listenable: DiffViewOptions.changes,
+                  builder: (context, _) => LayoutBuilder(
+                    builder: (context, constraints) =>
+                        _rowList(context, b, constraints.maxWidth),
                   ),
                 ),
               ),
@@ -253,6 +272,133 @@ class _UnifiedDiffViewState extends State<UnifiedDiffView> {
     );
   }
 
+  Widget _rowList(BuildContext context, BranchiColors b, double viewWidth) {
+    final diff = widget.diff;
+    final wrap = DiffViewOptions.wrapLines.value;
+    final style = b.mono(fontSize: _fontSize, height: 22 / _fontSize);
+    _charWidth = codeCharWidth(context, style);
+    final gutter = math.max(
+      _minGutterWidth,
+      '${diff.lastNumber}'.length * _charWidth + _padding + 6,
+    );
+    final margins = gutter + _signWidth + _padding;
+    final border = widget.framed ? 2.0 : 0.0;
+
+    double? half = ((viewWidth - border - 1) / 2).floorToDouble();
+    if (!DiffViewOptions.sideBySide.value ||
+        half - margins < _minSideColumns * _charWidth) {
+      half = null;
+    }
+
+    // In one column everything scrolls sideways. Two sides stay where they
+    // are, and only their code moves.
+    final longest = diff.lineColumns * _charWidth + 1;
+    var listWidth = viewWidth;
+    var overflow = 0.0;
+    double code;
+    if (half != null) {
+      code = half - margins;
+      if (!wrap) overflow = math.max(0, longest - code);
+    } else {
+      if (!wrap) {
+        final columns = math.max(diff.lineColumns, diff.headerColumns);
+        listWidth = math.max(
+          viewWidth,
+          margins + _padding + columns * _charWidth,
+        );
+      }
+      code = math.max(1, listWidth - border - margins);
+    }
+    final m = _Metrics(
+      style: style,
+      lineHeight: (MediaQuery.textScalerOf(context).scale(_fontSize) *
+              22 /
+              _fontSize)
+          .ceilToDouble(),
+      gutter: gutter,
+      half: half,
+      code: code,
+      text: code + overflow,
+      wrap: wrap,
+    );
+    _layOutRows(sideBySide: half != null);
+    _layOutHeights(context, m);
+
+    // Laying out the list may correct the scroll offset without a
+    // notification, hence the clamp.
+    double shift() => _horizontal.hasClients
+        ? _horizontal.offset.clamp(0, overflow).toDouble()
+        : 0;
+
+    return SingleChildScrollView(
+      controller: _horizontal,
+      scrollDirection: Axis.horizontal,
+      child: SizedBox(
+        width: listWidth + overflow,
+        child: AnimatedBuilder(
+          animation: _horizontal,
+          builder: (context, child) =>
+              Transform.translate(offset: Offset(shift(), 0), child: child),
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: listWidth,
+              child: ListView.custom(
+                controller: _vertical,
+                padding: EdgeInsets.only(
+                  top: widget.padding.top,
+                  bottom: widget.padding.bottom,
+                ),
+                // ignore: deprecated_member_use
+                cacheExtent: _rows.length <= _maxBuiltRows ? _rowsHeight : null,
+                itemExtentBuilder: (index, _) =>
+                    index < _rows.length ? _heightOf(index, m) : null,
+                childrenDelegate: _RowsDelegate(
+                  (context, index) => _row(b, m, index, shift),
+                  childCount: _rows.length,
+                  height: () => _rowsHeight,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _row(BranchiColors b, _Metrics m, int index, double Function() shift) {
+    final row = _rows[index];
+    if (row.line case final line?) {
+      return _box(
+        b,
+        color: _background(b, line),
+        isBottom: row.isLast,
+        child: _line(b, m, row.hunk, line, number: line.number),
+      );
+    }
+    if (row.pair case (:final old, :final now)) {
+      return _box(
+        b,
+        color: Colors.transparent,
+        isBottom: row.isLast,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: m.half,
+              child: _side(b, m, row.hunk, old, isOld: true, shift: shift),
+            ),
+            VerticalDivider(width: 1, thickness: 1, color: b.line),
+            Expanded(
+              child: _side(b, m, row.hunk, now, isOld: false, shift: shift),
+            ),
+          ],
+        ),
+      );
+    }
+    return _header(b, m, row, isFirst: index == 0);
+  }
+
   /// A row's part of the box around its hunk.
   Widget _box(
     BranchiColors b, {
@@ -260,45 +406,50 @@ class _UnifiedDiffViewState extends State<UnifiedDiffView> {
     required Widget child,
     bool isTop = false,
     bool isBottom = false,
-  }) =>
-      Container(
-        decoration: BoxDecoration(
-          color: color,
-          border: Border(
-            left: b.hairline,
-            right: b.hairline,
-            top: isTop ? b.hairline : BorderSide.none,
-            bottom: isBottom ? b.hairline : BorderSide.none,
-          ),
-          borderRadius: isTop || isBottom
-              ? BorderRadius.vertical(
-                  top: isTop ? _radius : Radius.zero,
-                  bottom: isBottom ? _radius : Radius.zero,
-                )
-              : null,
+  }) {
+    if (!widget.framed) return ColoredBox(color: color, child: child);
+    return Container(
+      decoration: BoxDecoration(
+        color: color,
+        border: Border(
+          left: b.hairline,
+          right: b.hairline,
+          top: isTop ? b.hairline : BorderSide.none,
+          bottom: isBottom ? b.hairline : BorderSide.none,
         ),
-        // Keeps a picked line's number inside the rounded corner.
-        clipBehavior: isBottom ? Clip.antiAlias : Clip.none,
-        child: child,
-      );
+        borderRadius: isTop || isBottom
+            ? BorderRadius.vertical(
+                top: isTop ? _radius : Radius.zero,
+                bottom: isBottom ? _radius : Radius.zero,
+              )
+            : null,
+      ),
+      // Keeps a picked line's number inside the rounded corner.
+      clipBehavior: isBottom ? Clip.antiAlias : Clip.none,
+      child: child,
+    );
+  }
 
   Widget _header(
     BranchiColors b,
-    TextStyle style,
+    _Metrics m,
     _Row row, {
     required bool isFirst,
   }) {
     final action = widget.hunkAction;
     final onHunk = widget.onHunk;
     return Padding(
-      padding: EdgeInsets.only(top: isFirst ? 0 : _gap),
+      padding: EdgeInsets.only(top: isFirst || !widget.framed ? 0 : _gap),
       child: _box(
         b,
         color: b.hover,
         isTop: true,
         isBottom: row.isLast,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: _padding),
+          padding: EdgeInsets.only(
+            left: widget.framed ? _padding : m.gutter + _signWidth,
+            right: _padding,
+          ),
           child: Row(
             children: [
               if (action != null) ...[
@@ -313,7 +464,7 @@ class _UnifiedDiffViewState extends State<UnifiedDiffView> {
                   row.hunk.header,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: style.copyWith(color: b.muted),
+                  style: m.style.copyWith(color: b.muted),
                 ),
               ),
             ],
@@ -323,30 +474,72 @@ class _UnifiedDiffViewState extends State<UnifiedDiffView> {
     );
   }
 
+  Color _background(BranchiColors b, DiffLine line) => switch (line.kind) {
+        DiffLineKind.add => b.addBg,
+        DiffLineKind.del => b.delBg,
+        DiffLineKind.context || DiffLineKind.note => Colors.transparent,
+      };
+
+  /// The old or new half of a row; empty where that side has no such line.
+  Widget _side(
+    BranchiColors b,
+    _Metrics m,
+    DiffHunk hunk,
+    DiffLine? line, {
+    required bool isOld,
+    required double Function() shift,
+  }) {
+    if (line == null) return ColoredBox(color: b.hover);
+    return Listener(
+      onPointerDown: (_) {
+        if (_isOldActive != isOld) setState(() => _isOldActive = isOld);
+      },
+      child: ColoredBox(
+        color: _background(b, line),
+        child: _line(
+          b,
+          m,
+          hunk,
+          line,
+          number: isOld ? line.oldNumber ?? line.number : line.number,
+          shift: shift,
+          selectable: _isOldActive == isOld,
+        ),
+      ),
+    );
+  }
+
   Widget _line(
     BranchiColors b,
-    TextStyle style,
+    _Metrics m,
+    DiffHunk hunk,
     DiffLine line, {
-    required bool isLast,
+    required int? number,
+    double Function()? shift,
+    bool selectable = true,
   }) {
+    final style = m.style;
     final onPick = widget.onPick;
-    final (sign, color, bg) = switch (line.kind) {
-      DiffLineKind.add => ('+', b.add, b.addBg),
-      DiffLineKind.del => ('−', b.del, b.delBg),
-      DiffLineKind.context => ('', b.fg, Colors.transparent),
+    final (sign, color) = switch (line.kind) {
+      DiffLineKind.add => ('+', b.add),
+      DiffLineKind.del => ('−', b.del),
+      DiffLineKind.context => ('', b.fg),
+      DiffLineKind.note => ('', b.muted),
     };
     final picked = widget.selected.contains(line);
     Widget gutter = Container(
-      width: _gutterWidth,
+      width: m.gutter,
       padding: const EdgeInsets.only(right: _padding),
       color: picked ? b.accent : null,
       child: Text(
-        line.number?.toString() ?? '',
+        number?.toString() ?? '',
         textAlign: TextAlign.right,
+        maxLines: 1,
+        softWrap: false,
         style: style.copyWith(color: picked ? b.bg : b.muted),
       ),
     );
-    if (onPick != null && line.kind != DiffLineKind.context) {
+    if (onPick != null && line.isChange) {
       gutter = MouseRegion(
         cursor: SystemMouseCursors.click,
         child: GestureDetector(
@@ -356,28 +549,73 @@ class _UnifiedDiffViewState extends State<UnifiedDiffView> {
         ),
       );
     }
-    return _box(
-      b,
-      color: bg,
-      isBottom: isLast,
-      child: Row(
-        children: [
-          // Copying the diff leaves the numbers out.
-          SelectionContainer.disabled(child: gutter),
-          SizedBox(
-            width: _signWidth,
-            child: Text(sign, style: style.copyWith(color: color)),
+    final signText = Text(sign, style: style.copyWith(color: color));
+    var code = _code(b, m, hunk, line, style.copyWith(color: color));
+    // Only around the code: a click on the number has to outlast this change.
+    if (!selectable) code = SelectionContainer.disabled(child: code);
+    if (shift != null && !m.wrap) {
+      code = ClipRect(
+        child: AnimatedBuilder(
+          animation: _horizontal,
+          builder: (context, child) =>
+              Transform.translate(offset: Offset(-shift(), 0), child: child),
+          child: OverflowBox(
+            alignment: Alignment.topLeft,
+            minWidth: m.text,
+            maxWidth: m.text,
+            child: code,
           ),
-          Expanded(
-            child: Text(
-              line.text,
-              maxLines: 1,
-              softWrap: false,
-              style: style.copyWith(color: color),
-            ),
-          ),
-        ],
-      ),
+        ),
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Copying the diff leaves the numbers out.
+        SelectionContainer.disabled(child: gutter),
+        SizedBox(
+          width: _signWidth,
+          child: widget.framed && shift == null
+              ? signText
+              : SelectionContainer.disabled(child: signText),
+        ),
+        SizedBox(width: m.code, child: code),
+      ],
+    );
+  }
+
+  /// The text of a line, with the words that changed in it marked.
+  Widget _code(
+    BranchiColors b,
+    _Metrics m,
+    DiffHunk hunk,
+    DiffLine line,
+    TextStyle style,
+  ) {
+    final text = line.text;
+    final changed = hunk.changedWords(line);
+    final maxLines = m.wrap ? null : 1;
+    if (changed.isEmpty) {
+      return Text(text, maxLines: maxLines, softWrap: m.wrap, style: style);
+    }
+    final mark = TextStyle(
+      backgroundColor:
+          line.kind == DiffLineKind.add ? b.addWordBg : b.delWordBg,
+    );
+    final spans = <TextSpan>[];
+    var end = 0;
+    for (final range in changed) {
+      spans
+        ..add(TextSpan(text: text.substring(end, range.start)))
+        ..add(TextSpan(text: range.textInside(text), style: mark));
+      end = range.end;
+    }
+    spans.add(TextSpan(text: text.substring(end)));
+    return Text.rich(
+      TextSpan(children: spans),
+      maxLines: maxLines,
+      softWrap: m.wrap,
+      style: style,
     );
   }
 }
@@ -387,7 +625,7 @@ class _UnifiedDiffViewState extends State<UnifiedDiffView> {
 class _RowsDelegate extends SliverChildBuilderDelegate {
   const _RowsDelegate(super.builder, {super.childCount, required this.height});
 
-  final double height;
+  final double Function() height;
 
   @override
   double? estimateMaxScrollOffset(
@@ -396,7 +634,7 @@ class _RowsDelegate extends SliverChildBuilderDelegate {
     double leadingScrollOffset,
     double trailingScrollOffset,
   ) =>
-      height;
+      height();
 }
 
 class _HunkButton extends StatelessWidget {

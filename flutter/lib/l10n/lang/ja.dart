@@ -349,6 +349,8 @@ const Map<String, String> jaTranslations = {
   'stage_lines': '{count} 行をステージ',
   'unstage_lines': '{count} 行をアンステージ',
   'pick_lines_hint': '行番号をクリックで行を選択、Shift+クリックで範囲選択',
+  'diff_side_by_side': '左右に並べて表示（幅が足りる場合）',
+  'diff_wrap_lines': '長い行を折り返す',
   'commit_amend': 'コミットを修正…',
   'commit_undo': 'コミットを取り消す',
   'commit_revert': 'コミットを打ち消す（リバート）',

@@ -349,6 +349,8 @@ const Map<String, String> zhTranslations = {
   'stage_lines': '暂存 {count} 行',
   'unstage_lines': '取消暂存 {count} 行',
   'pick_lines_hint': '点击行号选择单行，Shift+点击选择范围',
+  'diff_side_by_side': '并排显示（空间足够时）',
+  'diff_wrap_lines': '长行自动换行',
   'commit_amend': '修改提交…',
   'commit_undo': '撤销提交',
   'commit_revert': '还原提交',

@@ -349,6 +349,8 @@ const Map<String, String> esTranslations = {
   'stage_lines': 'Preparar líneas seleccionadas ({count})',
   'unstage_lines': 'Quitar líneas seleccionadas del stage ({count})',
   'pick_lines_hint': 'Haz clic en los números para elegir líneas, Mayús+clic para un rango',
+  'diff_side_by_side': 'En paralelo, si hay espacio',
+  'diff_wrap_lines': 'Ajustar líneas largas',
   'commit_amend': 'Enmendar commit…',
   'commit_undo': 'Deshacer commit',
   'commit_revert': 'Revertir commit',

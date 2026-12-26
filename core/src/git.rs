@@ -247,7 +247,7 @@ pub struct DiffFileEntry {
     pub status: FileStatus,
     pub additions: usize,
     pub deletions: usize,
-    /// Unified diff text (git's standard patch format) for this file; None
+    /// The hunks of this file, in git's standard patch format; None
     /// if it was left out for size, see [`GitRepo::commit_file_patch`].
     pub patch: Option<String>,
 }
@@ -586,7 +586,7 @@ impl GitRepo {
         diff: &Diff,
         max_patches: usize,
     ) -> Result<Vec<DiffFileEntry>> {
-        use std::cell::RefCell;
+        use std::cell::{Cell, RefCell};
         use std::collections::HashMap;
 
         struct Entry {
@@ -596,9 +596,24 @@ impl GitRepo {
             patch: Option<String>,
         }
 
-        let mut patches_size = 0;
+        let patches_size = Cell::new(0);
         let entries: RefCell<HashMap<String, Entry>> = RefCell::new(HashMap::new());
         let order: RefCell<Vec<String>> = RefCell::new(Vec::new());
+        // Adds to a patch, or leaves it out once there is too much of them.
+        let append = |patch: &mut Option<String>, prefix: &str, content: &[u8]| {
+            if let Some(so_far) = patch {
+                let text = String::from_utf8_lossy(content);
+                let size = prefix.len() + text.len();
+                if patches_size.get() + size > max_patches {
+                    patches_size.set(patches_size.get() - so_far.len());
+                    *patch = None;
+                } else {
+                    patches_size.set(patches_size.get() + size);
+                    so_far.push_str(prefix);
+                    so_far.push_str(&text);
+                }
+            }
+        };
 
         diff.foreach(
             &mut |delta, _progress| {
@@ -630,7 +645,19 @@ impl GitRepo {
                 true
             },
             None,
-            None,
+            // The "@@ … @@" line, which the line numbers come from.
+            Some(&mut |delta, hunk| {
+                let path = delta
+                    .new_file()
+                    .path()
+                    .or_else(|| delta.old_file().path())
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                if let Some(entry) = entries.borrow_mut().get_mut(&path) {
+                    append(&mut entry.patch, "", hunk.header());
+                }
+                true
+            }),
             Some(&mut |delta, _hunk, line| {
                 let path = delta
                     .new_file()
@@ -653,18 +680,7 @@ impl GitRepo {
                         ' ' => " ",
                         _ => "",
                     };
-                    if let Some(patch) = &mut entry.patch {
-                        let text = String::from_utf8_lossy(line.content());
-                        let size = prefix.len() + text.len();
-                        if patches_size + size > max_patches {
-                            patches_size -= patch.len();
-                            entry.patch = None;
-                        } else {
-                            patches_size += size;
-                            patch.push_str(prefix);
-                            patch.push_str(&text);
-                        }
-                    }
+                    append(&mut entry.patch, prefix, line.content());
                 }
                 true
             }),
@@ -2844,13 +2860,46 @@ mod tests {
 
         let files = repo.commit_diff(&id).unwrap();
         let shown: Vec<_> = files.iter().map(|f| f.patch.as_deref()).collect();
-        assert_eq!(shown, [Some("+one\n"), None, Some("+two\n")]);
+        assert_eq!(
+            shown,
+            [
+                Some("@@ -0,0 +1 @@\n+one\n"),
+                None,
+                Some("@@ -0,0 +1 @@\n+two\n")
+            ]
+        );
         assert_eq!(files[1].additions, MAX_PATCHES / 15);
 
         let patch = repo.commit_file_patch(&id, &id, "b[1].txt").unwrap();
-        assert_eq!(patch.lines().count(), MAX_PATCHES / 15);
-        assert!(patch.starts_with("+a line of text\n+a"));
+        assert_eq!(patch.lines().count(), 1 + MAX_PATCHES / 15);
+        assert!(patch.starts_with(&format!(
+            "@@ -0,0 +1,{} @@\n+a line of text\n+a",
+            MAX_PATCHES / 15
+        )));
         assert!(repo.commit_file_patch(&id, &id, "missing.txt").is_err());
+    }
+
+    #[test]
+    fn commit_patches_have_hunk_headers() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        let mut lines: Vec<String> = (1..=30).map(|i| i.to_string()).collect();
+        write_file(dir.path(), "a.txt", &(lines.join("\n") + "\n"));
+        repo.stage("a.txt").unwrap();
+        repo.commit("add", "A", "a@example.com").unwrap();
+        lines[1] = "two".into();
+        lines[27] = "x".into();
+        write_file(dir.path(), "a.txt", &(lines.join("\n") + "\n"));
+        repo.stage("a.txt").unwrap();
+        let id = repo.commit("change", "A", "a@example.com").unwrap();
+
+        let files = repo.commit_diff(&id).unwrap();
+        let patch = files[0].patch.as_deref().unwrap();
+        let headers: Vec<_> = patch.lines().filter(|l| l.starts_with("@@")).collect();
+        assert_eq!(headers.len(), 2);
+        assert!(headers[0].starts_with("@@ -1,5 +1,5 @@"));
+        assert!(headers[1].starts_with("@@ -25,6 +25,6 @@"));
+        assert_eq!((files[0].additions, files[0].deletions), (2, 2));
     }
 
     #[test]

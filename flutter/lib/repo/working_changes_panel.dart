@@ -8,6 +8,7 @@ import '../l10n/app_locale.dart';
 import '../theme/app_theme.dart';
 import '../widgets/context_menu.dart';
 import 'changes/commit_selection.dart';
+import 'changes/diff_view_options.dart';
 import 'changes/image_diff_view.dart';
 import 'changes/unified_diff_view.dart';
 import 'commit_actions.dart';
@@ -1226,7 +1227,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 14),
           decoration: BoxDecoration(border: Border(bottom: b.hairline)),
-          child: Row(
+          child: LayoutBuilder(builder: (context, constraints) => Row(
             children: [
               Flexible(
                 child: Text(
@@ -1237,7 +1238,10 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
                   style: b.mono(fontSize: 12),
                 ),
               ),
-              if (diff != null && !diff.isBinary) ...[
+              // The buttons need the room when it's narrow.
+              if (diff != null &&
+                  !diff.isBinary &&
+                  constraints.maxWidth >= 440) ...[
                 const SizedBox(width: 12),
                 Text('+${diff.additions}',
                     style: TextStyle(color: b.add, fontSize: 12)),
@@ -1246,6 +1250,8 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
                     style: TextStyle(color: b.del, fontSize: 12)),
               ],
               const Spacer(),
+              if (diff != null && diff.hunks.isNotEmpty)
+                const DiffViewToggles(),
               _IconAction(
                 icon: Icons.open_in_new,
                 tooltip: translate('changes_open_in_editor'),
@@ -1276,7 +1282,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
                         : widget.onStage(entry),
               ),
             ],
-          ),
+          )),
         ),
         Expanded(
           child: FileDiffView(
