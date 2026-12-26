@@ -7,6 +7,29 @@ $sentence = fn (string $text, string $file): string => strtr(e($text), [
 ]);
 $command = fn (string $lines): string => '<div class="cmd" dir="ltr"><pre><code>' . e($lines) . '</code></pre>'
     . '<button type="button" hidden data-done="' . e($t['copied']) . '">' . e($t['copy']) . '</button></div>';
+$app = [
+    '@context' => 'https://schema.org',
+    '@type' => 'SoftwareApplication',
+    'name' => 'Branchi',
+    'description' => $t['description'],
+    'url' => BASE_URL . path_of($code),
+    'inLanguage' => $code,
+    'applicationCategory' => 'DeveloperApplication',
+    'operatingSystem' => 'Windows, macOS, Linux',
+    'image' => BASE_URL . 'logo.svg',
+    'screenshot' => BASE_URL . "img/$hero.png",
+    'downloadUrl' => "$releases/latest",
+    'license' => REPO_URL . '/blob/main/LICENSE',
+    'sameAs' => REPO_URL,
+    'isAccessibleForFree' => true,
+    'offers' => ['@type' => 'Offer', 'price' => '0', 'priceCurrency' => 'USD'],
+    'featureList' => array_map(plain(...), array_merge(...array_column($t['groups'], 'list'))),
+];
+$font = match ($code) {
+    'fa', 'ar' => 'vazirmatn-arabic',
+    'ru' => 'onest-cyrillic',
+    default => 'onest-latin',
+};
 ?>
 <!DOCTYPE html>
 <html lang="<?= $code ?>" dir="<?= $t['dir'] ?>">
@@ -21,14 +44,24 @@ $command = fn (string $lines): string => '<div class="cmd" dir="ltr"><pre><code>
 <?php endforeach ?>
 <link rel="alternate" hreflang="x-default" href="<?= BASE_URL ?>">
 <meta property="og:type" content="website">
+<meta property="og:site_name" content="Branchi">
+<meta property="og:locale" content="<?= $t['locale'] ?>">
+<?php foreach ($texts as $other => $o): if ($other !== $code): ?>
+<meta property="og:locale:alternate" content="<?= $o['locale'] ?>">
+<?php endif; endforeach ?>
 <meta property="og:title" content="<?= e($t['title']) ?>">
 <meta property="og:description" content="<?= e($t['description']) ?>">
 <meta property="og:url" content="<?= BASE_URL . path_of($code) ?>">
 <meta property="og:image" content="<?= BASE_URL ?>img/<?= $hero ?>.png">
+<meta property="og:image:width" content="1440">
+<meta property="og:image:height" content="900">
+<meta property="og:image:alt" content="<?= e($t['hero_alt']) ?>">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#1457f5">
 <link rel="icon" type="image/svg+xml" href="<?= $base ?>logo.svg">
+<link rel="preload" as="font" type="font/woff2" href="<?= $base ?>fonts/<?= $font ?>-wght-normal.woff2" crossorigin>
 <link rel="stylesheet" href="<?= $base ?>style.css">
+<script type="application/ld+json"><?= json_encode($app, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_THROW_ON_ERROR) ?></script>
 </head>
 <body>
 <div class="top">
@@ -37,6 +70,7 @@ $command = fn (string $lines): string => '<div class="cmd" dir="ltr"><pre><code>
     <nav>
       <a class="wide" href="#features"><?= e($t['features']) ?></a>
       <a class="wide" href="#install"><?= e($t['install']) ?></a>
+      <a class="wide" href="#faq"><?= e($t['faq']) ?></a>
       <a href="<?= REPO_URL ?>">GitHub</a>
       <details class="lang">
         <summary aria-label="<?= e($t['language'] . ': ' . $t['name']) ?>"><?= e($t['name']) ?></summary>
@@ -62,7 +96,7 @@ $command = fn (string $lines): string => '<div class="cmd" dir="ltr"><pre><code>
       <path d="M0 210H60C150 210 130 70 230 70H1370C1470 70 1450 210 1540 210H1600" stroke="#4fd8ff"/>
       <path d="M0 210H20C120 210 110 350 210 350H1390C1490 350 1480 210 1580 210H1600" stroke="#0b1f6b"/>
     </svg>
-    <img class="shot" src="<?= $base ?>img/<?= $hero ?>.png" width="1440" height="900" alt="<?= e($t['hero_alt']) ?>">
+    <img class="shot" src="<?= $base ?>img/<?= $hero ?>.png" width="1440" height="900" fetchpriority="high" alt="<?= e($t['hero_alt']) ?>">
   </div>
 </div>
 
@@ -74,7 +108,7 @@ $command = fn (string $lines): string => '<div class="cmd" dir="ltr"><pre><code>
         <h2><?= e($row['title']) ?></h2>
         <p><?= rich($row['text']) ?></p>
       </div>
-      <img class="shot" src="<?= $base ?>img/<?= $row['img'] ?>.png" width="1440" height="900" loading="lazy" alt="<?= e($row['title']) ?>">
+      <img class="shot" src="<?= $base ?>img/<?= $row['img'] ?>.png" width="1440" height="900" loading="lazy" alt="<?= e($row['alt']) ?>">
     </article>
 <?php endforeach ?>
   </section>
@@ -82,11 +116,18 @@ $command = fn (string $lines): string => '<div class="cmd" dir="ltr"><pre><code>
   <section class="more">
     <div class="wrap">
       <h2><?= e($t['more']) ?></h2>
-      <ul>
-<?php foreach ($t['list'] as $item): ?>
-        <li><?= rich($item) ?></li>
+      <div class="groups">
+<?php foreach ($t['groups'] as $group): ?>
+        <section>
+          <h3><?= e($group['title']) ?></h3>
+          <ul>
+<?php foreach ($group['list'] as $item): ?>
+            <li><?= rich($item) ?></li>
 <?php endforeach ?>
-      </ul>
+          </ul>
+        </section>
+<?php endforeach ?>
+      </div>
     </div>
   </section>
 
@@ -115,6 +156,16 @@ $command = fn (string $lines): string => '<div class="cmd" dir="ltr"><pre><code>
 
         </div>
       </div>
+    </div>
+  </section>
+
+  <section id="faq" class="faq wrap">
+    <h2><?= e($t['faq_title']) ?></h2>
+    <div>
+<?php foreach ($t['questions'] as $question): ?>
+      <h3><?= e($question['q']) ?></h3>
+      <p><?= rich($question['a']) ?></p>
+<?php endforeach ?>
     </div>
   </section>
 </main>

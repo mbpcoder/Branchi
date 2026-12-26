@@ -1,35 +1,58 @@
 {
-  "name": "English", "dir": "ltr",
-  "title": "Branchi: a free, open-source git client for Windows, macOS and Linux",
+  "name": "English", "dir": "ltr", "locale": "en_US",
+  "title": "Free Git Client for Windows, macOS and Linux | Branchi",
   "description": "Free, open-source desktop git client. Update every repository in a folder at once, see activity reports per repository and author, and work in eight languages.",
   "headline": "A git client for people with many repositories",
   "lead": "Branchi is free and open source. It covers everyday git, updates a whole folder of repositories in one click, and shows who changed what.",
-  "features": "Features", "install": "Install", "language": "Language",
+  "features": "Features", "install": "Install", "faq": "FAQ", "language": "Language",
   "download": "Download for Windows", "others": "macOS and Linux",
   "hero_alt": "Commit history in Branchi, with branches on one side and the diff on the other",
   "rows": [
-    {"img": "folder-update", "title": "Update a whole folder at once", "text": "Pick a folder and Branchi lists every git repository inside it. One click fast-forwards them all. Repositories with uncommitted changes or a diverged branch are skipped, and each row says why."},
-    {"img": "report-light", "title": "See how the work is going", "text": "Reports show commits, contributors, lines changed and the most changed files for any period. Click a contributor to see their own report."},
-    {"img": "changes-light", "title": "Commit exactly what you mean", "text": "Tick the files to commit, or stage a single hunk or line. Then commit, or commit and push in one step."},
-    {"img": "worktrees", "title": "Work on several branches", "text": "Worktrees give each branch its own folder and tab. Branches are grouped into folders such as `feature/` and `hotfix/`, and show how far they are ahead or behind."}
+    {"img": "folder-update", "title": "Update a whole folder at once", "alt": "All git repositories of a folder listed in Branchi, with the result of updating each one", "text": "Pick a folder and Branchi lists every git repository inside it. One click fast-forwards them all. Repositories with uncommitted changes or a diverged branch are skipped, and each row says why."},
+    {"img": "report-light", "title": "See how the work is going", "alt": "Git activity report in Branchi with commits, contributors and lines changed", "text": "Reports show commits, contributors, lines changed and the most changed files for any period. Click a contributor to see their own report."},
+    {"img": "changes-light", "title": "Commit exactly what you mean", "alt": "Branchi git client with changed files ticked for a commit and a diff beside them", "text": "Tick the files to commit, or stage a single hunk or line. Then commit, or commit and push in one step."},
+    {"img": "worktrees", "title": "Work on several branches", "alt": "Git worktrees of a repository listed in the branch menu of Branchi", "text": "Worktrees give each branch its own folder and tab. Branches are grouped into folders such as `feature/` and `hotfix/`, and show how far they are ahead or behind."}
   ],
-  "more": "Also included",
-  "list": [
-    "Searchable history with a commit graph",
-    "Merge, rebase, cherry-pick, amend and revert",
-    "Interactive rebase: squash, reorder, edit or drop commits",
-    "Image diffs: side by side, swipe or onion skin",
-    "Force push with a lease, so commits you haven't fetched are never overwritten",
-    "Rename branches and check out any commit or tag",
-    "Stashes, tags, submodules and git hooks",
-    "Fast-forward-only pull that never overwrites uncommitted changes",
-    "Scheduled auto-pull of the current branch",
-    "Tabs for several repositories",
-    "Built-in code editor and terminal",
-    "HTTP, HTTPS and SOCKS5 proxy",
-    "Light and dark themes",
-    "Right-to-left layout and the Jalali calendar",
-    "No separate Git install for everyday work"
+  "more": "All features",
+  "groups": [
+    {"title": "History and commits", "list": [
+      "Searchable history with a commit graph",
+      "History of a single file, also from before it was renamed",
+      "Amend, undo, revert or cherry-pick a commit",
+      "Interactive rebase: squash, reorder, edit or drop commits"
+    ]},
+    {"title": "Changes and stashes", "list": [
+      "Stage files, hunks or single lines",
+      "Image diffs: side by side, swipe or onion skin",
+      "Stash everything or only the files you tick",
+      "Discard the changes of a file, a folder or everything"
+    ]},
+    {"title": "Branches and worktrees", "list": [
+      "Branches in folders, each with how far it is ahead or behind",
+      "Merge and rebase from the right-click menu",
+      "Rename branches and check out any commit or tag",
+      "Worktrees, tags, submodules and git hooks"
+    ]},
+    {"title": "Pull, push and sign-in", "list": [
+      "Fast-forward-only pull that never overwrites uncommitted changes",
+      "Scheduled auto-pull of the current branch",
+      "Force push with a lease, so commits you haven't fetched are never overwritten",
+      "Browser login for GitHub and GitLab, and SSH keys",
+      "HTTP, HTTPS and SOCKS5 proxy"
+    ]},
+    {"title": "Many repositories", "list": [
+      "Update every git repository in a folder at once",
+      "Tabs for several repositories",
+      "Activity reports for a repository and for each author",
+      "Reports for any date range"
+    ]},
+    {"title": "Editor, terminal and interface", "list": [
+      "Built-in code editor and terminal",
+      "A list of the `TODO` and `FIXME` comments in your code",
+      "Light and dark themes, and zoom from 75% to 200%",
+      "Eight languages, with right-to-left layout and the Jalali calendar",
+      "No separate Git install for everyday work"
+    ]}
   ],
   "install_title": "Install Branchi",
   "or_download": "Or download {file} from the {link}.",
@@ -37,5 +60,13 @@
   "mac_note": "Branchi is not signed with an Apple Developer ID yet. Allow the first launch with:",
   "linux_note": "Download the {file} file from the {link}, then run this in the same folder:",
   "copy": "Copy", "copied": "Copied",
+  "faq_title": "Questions about Branchi",
+  "questions": [
+    {"q": "Is Branchi free?", "a": "Yes. Branchi is free and open source under the MIT license."},
+    {"q": "Which systems does it run on?", "a": "Windows, macOS and Linux."},
+    {"q": "Does it work with GitHub, GitLab and Bitbucket?", "a": "Yes, with any git host, including Gitea and your own server. GitHub and GitLab also have a browser login."},
+    {"q": "Do I need to install Git first?", "a": "Not for everyday work, as the git engine is built in. SSH remotes use the `ssh` on your computer, and git hooks on Windows need Git for Windows."},
+    {"q": "How is it different from Fork, Sourcetree, GitHub Desktop, GitKraken and TortoiseGit?", "a": "They are all desktop git clients. Branchi focuses on many repositories: it updates a whole folder of them in one click and has activity reports for each repository and author."}
+  ],
   "guide": "Full guide", "license": "MIT license"
 }
