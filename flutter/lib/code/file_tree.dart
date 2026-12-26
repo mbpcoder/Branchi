@@ -10,6 +10,7 @@ import '../repo/file_explorer.dart';
 import '../repo/git_actions.dart';
 import '../repo/models.dart';
 import '../theme/app_theme.dart';
+import '../widgets/context_menu.dart';
 import 'file_ops.dart';
 
 /// Bumped whenever a file is written from the editor, so any visible
@@ -470,7 +471,6 @@ class _FileTreeState extends State<FileTree> {
   Future<void> _showContextMenu(Offset globalPosition, String? path) async {
     _focusNode.requestFocus();
     if (path != null) setState(() => _selected = path);
-    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
     final isRoot = path == null || p.equals(path, widget.rootPath);
     final mod = Platform.isMacOS ? '⌘' : 'Ctrl+';
     final revealLabel = translate(
@@ -502,12 +502,9 @@ class _FileTreeState extends State<FileTree> {
       );
     }
 
-    final action = await showMenu<String>(
-      context: context,
-      position: RelativeRect.fromRect(
-        globalPosition & const Size(1, 1),
-        Offset.zero & overlay.size,
-      ),
+    final action = await showContextMenu<String>(
+      context,
+      globalPosition,
       items: [
         item('new_file', translate('file_new_file')),
         item('new_folder', translate('file_new_folder')),

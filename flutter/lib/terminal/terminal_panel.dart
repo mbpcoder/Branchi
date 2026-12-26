@@ -7,6 +7,7 @@ import '../logs/logs_panel.dart'
     show PanelHideButton, PanelResizeHandle, kPanelMinHeight, kPanelMaxHeight;
 import '../settings/shell_preferences.dart';
 import '../shortcuts/app_shortcuts.dart';
+import '../widgets/context_menu.dart';
 import 'terminal_session.dart';
 
 /// The bottom terminal panel: a row of terminal tabs plus the active
@@ -96,14 +97,10 @@ class _TerminalPanelState extends State<TerminalPanel> {
   }
 
   Future<void> _showContextMenu(Offset globalPosition) async {
-    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
     final hasSelection = _selectedText() != null;
-    final action = await showMenu<String>(
-      context: context,
-      position: RelativeRect.fromRect(
-        globalPosition & const Size(1, 1),
-        Offset.zero & overlay.size,
-      ),
+    final action = await showContextMenu<String>(
+      context,
+      globalPosition,
       items: [
         PopupMenuItem(
           value: 'copy',
@@ -241,6 +238,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
                               }
                               return PopupMenuButton<ShellDefinition>(
                                 tooltip: translate('new_tab'),
+                                popUpAnimationStyle: AnimationStyle.noAnimation,
                                 icon: const Icon(Icons.add),
                                 onSelected: onAddTab,
                                 itemBuilder: (context) => [

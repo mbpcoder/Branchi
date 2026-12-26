@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../l10n/app_locale.dart';
 import '../theme/app_theme.dart';
+import '../widgets/context_menu.dart';
 import 'changes/commit_selection.dart';
 import 'changes/unified_diff_view.dart';
 import 'commit_actions.dart';
@@ -590,14 +591,9 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
     Offset position,
     List<PopupMenuEntry<String>> items,
   ) {
-    final overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    return showMenu<String>(
-      context: context,
-      position: RelativeRect.fromRect(
-        position & const Size(1, 1),
-        Offset.zero & overlay.size,
-      ),
+    return showContextMenu<String>(
+      context,
+      position,
       items: items,
     );
   }

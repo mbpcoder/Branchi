@@ -9,6 +9,7 @@ import 'action_log.dart';
 import 'action_stats_label.dart';
 import '../shortcuts/app_shortcuts.dart';
 import '../theme/app_theme.dart';
+import '../widgets/context_menu.dart';
 
 /// Minimum and maximum drag-resize height for the logs/terminal panels.
 const double kPanelMinHeight = 80;
@@ -305,14 +306,9 @@ class _LogsPanelState extends State<LogsPanel> {
   }
 
   Future<void> _showClearMenu(BuildContext context, Offset position) async {
-    final selection = await showMenu<String>(
-      context: context,
-      position: RelativeRect.fromLTRB(
-        position.dx,
-        position.dy,
-        position.dx,
-        position.dy,
-      ),
+    final selection = await showContextMenu<String>(
+      context,
+      position,
       items: [
         PopupMenuItem(value: 'clear', child: Text(translate('clear_logs'))),
       ],

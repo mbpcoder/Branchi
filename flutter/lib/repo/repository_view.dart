@@ -30,6 +30,7 @@ import 'stash/stash_view.dart';
 import 'tags/tags.dart';
 import '../l10n/app_locale.dart';
 import '../theme/app_theme.dart';
+import '../widgets/context_menu.dart';
 import 'working_changes_panel.dart';
 
 const double _defaultSidebarWidth = 220;
@@ -466,14 +467,9 @@ class RepositoryViewState extends State<RepositoryView> {
     final last = _lastCommit;
     final isLast = last?.id == commit.id && _mergeState == null;
     final branch = _controller.currentBranch;
-    final overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    final action = await showMenu<String>(
-      context: context,
-      position: RelativeRect.fromRect(
-        position & const Size(1, 1),
-        Offset.zero & overlay.size,
-      ),
+    final action = await showContextMenu<String>(
+      context,
+      position,
       items: [
         if (isLast)
           PopupMenuItem(value: 'amend', child: Text(translate('commit_amend'))),
