@@ -629,6 +629,8 @@ class GitFfi {
         _imageDiff = lib.lookupFunction<_Str2, _Str2>('branchi_image_diff'),
         _logPage = lib.lookupFunction<_Str2, _Str2>('branchi_log_page'),
         _lastCommit = lib.lookupFunction<_Str1, _Str1>('branchi_last_commit'),
+        _commitSuggestions =
+            lib.lookupFunction<_Str1, _Str1>('branchi_commit_suggestions'),
         _amend = lib.lookupFunction<_Str2, _Str2>('branchi_amend'),
         _undoCommit = lib.lookupFunction<_Str2, _Str2>('branchi_undo_commit'),
         _revertCommit = lib.lookupFunction<_Str2, _Str2>('branchi_revert_commit'),
@@ -791,6 +793,7 @@ class GitFfi {
   final _Str2 _imageDiff;
   final _Str2 _logPage;
   final _Str1 _lastCommit;
+  final _Str1 _commitSuggestions;
   final _Str2 _amend;
   final _Str2 _undoCommit;
   final _Str2 _revertCommit;
@@ -1542,6 +1545,12 @@ class GitFfi {
   Map<String, dynamic>? lastCommit(String path) => _withStrings(
         [path],
         (p) => _consumeJson(_lastCommit(p[0])) as Map<String, dynamic>?,
+      );
+
+  /// People and scopes to pick from while writing a commit message.
+  Map<String, dynamic> commitSuggestions(String path) => _withStrings(
+        [path],
+        (p) => _consumeJsonMap(_commitSuggestions(p[0])),
       );
 
   /// Returns the new commit's id.

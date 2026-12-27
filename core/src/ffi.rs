@@ -1884,6 +1884,18 @@ pub unsafe extern "C" fn branchi_last_commit(path: *const c_char) -> *mut c_char
     result_to_json_c_string(GitRepo::open(&path).and_then(|repo| repo.last_commit()))
 }
 
+/// People and scopes to pick from while writing a commit message, as
+/// `{"ok": CommitSuggestions}`.
+///
+/// # Safety
+/// `path` must be valid, NUL-terminated UTF-8 C
+/// strings that outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_commit_suggestions(path: *const c_char) -> *mut c_char {
+    let path = c_str_to_string(path);
+    result_to_json_c_string(GitRepo::open(&path).and_then(|repo| repo.commit_suggestions()))
+}
+
 /// Amends the last commit; `options` is JSON `AmendOptions`. Returns the
 /// new commit's id as `{"ok": "<id>"}`.
 ///

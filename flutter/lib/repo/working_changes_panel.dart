@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import '../l10n/app_locale.dart';
 import '../theme/app_theme.dart';
 import '../widgets/context_menu.dart';
+import 'changes/commit_helpers.dart';
+import 'changes/commit_message.dart';
 import 'changes/commit_selection.dart';
 import 'changes/diff_view_options.dart';
 import 'changes/image_diff_view.dart';
@@ -117,7 +119,11 @@ class WorkingChangesDetail extends StatefulWidget {
     this.onAmend,
     this.draft,
     this.onStageLines,
+    this.loadCommitSuggestions,
   });
+
+  /// Loads the people and scopes offered by the commit form.
+  final LoadCommitSuggestions? loadCommitSuggestions;
 
   /// The commit "Amend last commit" is about; null when there is none.
   final LastCommit? lastCommit;
@@ -221,6 +227,7 @@ enum _Section { staged, unstaged, ignored }
 class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
   final _summaryController = TextEditingController();
   final _descriptionController = TextEditingController();
+  final _summaryFocus = FocusNode();
   bool _isCommitting = false;
   bool _isBulkUpdating = false;
 
@@ -256,15 +263,55 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
   /// The commit being amended, while that is ticked.
   LastCommit? _amending;
 
+  /// Its co-authors that were added to a message the user had already
+  /// written.
+  List<CoAuthor> _keptCoAuthors = const [];
+
   void _setAmending(LastCommit? commit) {
     final previous = _amending;
     _amending = commit;
+    for (final author in _keptCoAuthors) {
+      _descriptionController.value =
+          CommitTrailers.remove(_descriptionController.value, author);
+    }
+    _keptCoAuthors = const [];
     if (commit != null) {
+      final written = CommitTrailers.of(_descriptionController.text);
       // Never over something the user wrote.
-      if (_message.isEmpty) _fillForm(commit.message);
+      if (_message.isEmpty) {
+        _fillForm(commit.message);
+      } else if (_summaryController.text.trim().isEmpty &&
+          written.isOnlyCoAuthors) {
+        // Only picked co-authors so far: they join those of the commit.
+        _fillForm(commit.message);
+        _addCoAuthors(written.coAuthors);
+      } else {
+        _keptCoAuthors = _addCoAuthors(
+          CommitTrailers.of(_descriptionOf(commit.message)).coAuthors,
+        );
+      }
     } else if (previous != null && _message == previous.message.trim()) {
       _fillForm('');
     }
+  }
+
+  /// Returns those that weren't in the description yet.
+  List<CoAuthor> _addCoAuthors(List<CoAuthor> authors) {
+    final named = {
+      for (final a in CommitTrailers.of(_descriptionController.text).coAuthors)
+        a.key,
+    };
+    final added = authors.where((a) => !named.contains(a.key)).toList();
+    for (final author in added) {
+      _descriptionController.value =
+          CommitTrailers.add(_descriptionController.value, author);
+    }
+    return added;
+  }
+
+  static String _descriptionOf(String message) {
+    final split = message.indexOf('\n');
+    return split == -1 ? '' : message.substring(split + 1).trim();
   }
 
   void _takeDraft() {
@@ -282,8 +329,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
     final split = message.indexOf('\n');
     _summaryController.text =
         split == -1 ? message : message.substring(0, split).trim();
-    _descriptionController.text =
-        split == -1 ? '' : message.substring(split + 1).trim();
+    _descriptionController.text = _descriptionOf(message);
   }
 
   List<StatusEntry> get _staged =>
@@ -349,6 +395,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
   void dispose() {
     _summaryController.dispose();
     _descriptionController.dispose();
+    _summaryFocus.dispose();
     super.dispose();
   }
 
@@ -583,6 +630,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
     setState(() => _isCommitting = false);
     if (ok) {
       _amending = null;
+      _keptCoAuthors = const [];
       _summaryController.clear();
       _descriptionController.clear();
     }
@@ -1149,9 +1197,21 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _FieldLabel(translate('changes_summary')),
+          _FieldLabel(
+            translate('changes_summary'),
+            action: CommitTypeButton(
+              summary: _summaryController,
+              summaryFocus: _summaryFocus,
+              onChanged: () => setState(() {}),
+              load: widget.loadCommitSuggestions,
+            ),
+          ),
           TextField(
             controller: _summaryController,
+            focusNode: _summaryFocus,
+            // Else coming back from the type picker selects the message, and
+            // the next key replaces it.
+            selectAllOnFocus: false,
             style: TextStyle(color: b.fg, fontSize: 13),
             textAlignVertical: TextAlignVertical.center,
             decoration: _inputDecoration(b).copyWith(
@@ -1162,7 +1222,13 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
             onSubmitted: (_) => _commit(push: false),
           ),
           const SizedBox(height: 10),
-          _FieldLabel(translate('changes_description')),
+          _FieldLabel(
+            translate('changes_description'),
+            action: CoAuthorsButton(
+              description: _descriptionController,
+              load: widget.loadCommitSuggestions,
+            ),
+          ),
           TextField(
             controller: _descriptionController,
             style: TextStyle(color: b.fg, fontSize: 13),
@@ -2017,17 +2083,27 @@ class _FileRowState extends State<_FileRow> {
     };
 
 class _FieldLabel extends StatelessWidget {
-  const _FieldLabel(this.text);
+  const _FieldLabel(this.text, {required this.action});
 
   final String text;
+
+  /// At the other end of the line.
+  final Widget action;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Text(
-        text,
-        style: TextStyle(color: context.branchi.muted, fontSize: 11),
+      padding: const EdgeInsets.only(bottom: 3),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            text,
+            style: TextStyle(color: context.branchi.muted, fontSize: 11),
+          ),
+          const SizedBox(width: 12),
+          Flexible(child: action),
+        ],
       ),
     );
   }

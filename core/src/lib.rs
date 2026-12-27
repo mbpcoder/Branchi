@@ -6,6 +6,7 @@
 //! splits its `libs/` core from its `flutter/` UI.
 
 pub mod checkout;
+pub mod commit_suggestions;
 pub mod content_search;
 pub mod credentials;
 pub mod db;

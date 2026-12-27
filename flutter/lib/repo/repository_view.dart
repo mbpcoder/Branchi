@@ -23,6 +23,7 @@ import 'interactive_rebase.dart';
 import 'lfs/lfs_banner.dart';
 import 'lfs/lfs_dialog.dart';
 import 'merge.dart';
+import 'changes/commit_helpers.dart';
 import 'changes/commit_selection.dart';
 import 'changes/discard_dialog.dart';
 import 'discards/discards.dart';
@@ -1420,6 +1421,7 @@ class RepositoryViewState extends State<RepositoryView> {
         lastCommit: _lastCommit,
         onAmend: _amend,
         draft: _commitDraft,
+        loadCommitSuggestions: () => CommitSuggestions.load(widget.path),
         onStageLines: _stageLines,
         mergeState: _mergeState,
         onResolveConflict: _resolveConflict,
