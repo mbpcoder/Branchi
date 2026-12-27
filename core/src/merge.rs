@@ -3,7 +3,6 @@
 //! resolving or aborting it.
 
 use anyhow::{bail, Context, Result};
-use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use crate::git::{CommitInfo, GitRepo};
@@ -141,19 +140,7 @@ impl GitRepo {
         let incoming = ids
             .iter()
             .take(PREVIEW_LIMIT)
-            .map(|id| -> Result<CommitInfo> {
-                let commit = self.repo.find_commit(*id)?;
-                let author = commit.author();
-                Ok(CommitInfo {
-                    id: id.to_string(),
-                    summary: commit.summary().unwrap_or_default().to_string(),
-                    author: author.name().unwrap_or_default().to_string(),
-                    email: author.email().unwrap_or_default().to_string(),
-                    time: DateTime::<Utc>::from_timestamp(commit.time().seconds(), 0)
-                        .unwrap_or_default(),
-                    parent_ids: commit.parent_ids().map(|p| p.to_string()).collect(),
-                })
-            })
+            .map(|id| Ok(CommitInfo::of(&self.repo.find_commit(*id)?)))
             .collect::<Result<Vec<_>>>()?;
 
         let mut walk = self.repo.revwalk()?;

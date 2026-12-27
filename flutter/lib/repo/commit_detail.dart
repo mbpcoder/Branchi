@@ -11,6 +11,7 @@ import 'commit_list.dart' show formatCommitDate;
 import 'image_diff.dart';
 import 'models.dart';
 import 'path_tree.dart';
+import 'signature_status.dart';
 
 /// Changed-file rows shown before the file list scrolls.
 const int _maxVisibleFileRows = 6;
@@ -39,7 +40,11 @@ class CommitDetail extends StatelessWidget {
     this.subheader,
     this.loadImages,
     this.loadPatch,
+    this.loadSignature,
   });
+
+  /// Checks the signature of a signed commit; null doesn't show it.
+  final Future<CommitSignature?> Function(CommitEntry commit)? loadSignature;
 
   /// Loads both sides of a changed image; null shows its patch instead.
   final Future<ImageDiff> Function(DiffFileEntry file)? loadImages;
@@ -160,7 +165,7 @@ class CommitDetail extends StatelessWidget {
         if (header != null)
           header!
         else if (commits.length == 1)
-          _CommitHeader(commit: commits.single)
+          _CommitHeader(commit: commits.single, loadSignature: loadSignature)
         else
           _RangeHeader(commits: commits),
         ?subheader,
@@ -180,9 +185,10 @@ class CommitDetail extends StatelessWidget {
 }
 
 class _CommitHeader extends StatelessWidget {
-  const _CommitHeader({required this.commit});
+  const _CommitHeader({required this.commit, required this.loadSignature});
 
   final CommitEntry commit;
+  final Future<CommitSignature?> Function(CommitEntry commit)? loadSignature;
 
   @override
   Widget build(BuildContext context) {
@@ -216,6 +222,12 @@ class _CommitHeader extends StatelessWidget {
               _CopyableHash(commit: commit),
             ],
           ),
+          if (loadSignature case final load? when commit.signed)
+            // Of this commit only: one for another is dropped with its state.
+            SignatureStatus(
+              key: ValueKey(commit.id),
+              load: () => load(commit),
+            ),
         ],
       ),
     );

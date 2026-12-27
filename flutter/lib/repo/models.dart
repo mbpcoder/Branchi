@@ -31,6 +31,7 @@ class CommitEntry {
     required this.email,
     required this.time,
     required this.parentIds,
+    this.signed = false,
   });
 
   factory CommitEntry.fromJson(Map<String, dynamic> json) {
@@ -41,6 +42,7 @@ class CommitEntry {
       email: json['email'] as String,
       time: DateTime.parse(json['time'] as String),
       parentIds: (json['parent_ids'] as List).cast<String>(),
+      signed: json['signed'] as bool? ?? false,
     );
   }
 
@@ -50,6 +52,9 @@ class CommitEntry {
   final String email;
   final DateTime time;
   final List<String> parentIds;
+
+  /// Only that it has a signature, not that it is good.
+  final bool signed;
 
   bool get isMergeCommit => parentIds.length > 1;
 

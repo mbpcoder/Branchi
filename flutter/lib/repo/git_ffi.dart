@@ -625,6 +625,8 @@ class GitFfi {
             lib.lookupFunction<_Str1, _Str1>('branchi_global_signing_set'),
         _gpgKeys = lib.lookupFunction<_GlobalConfigGetNative,
             _GlobalConfigGetDart>('branchi_gpg_keys'),
+        _commitSignature =
+            lib.lookupFunction<_Str2, _Str2>('branchi_commit_signature'),
         _deleteTag = lib.lookupFunction<_Str3, _Str3>('branchi_delete_tag'),
         _pushTag = lib.lookupFunction<_Strings3FlagNative, _Strings3Flag>(
           'branchi_push_tag',
@@ -768,6 +770,7 @@ class GitFfi {
   final _GlobalConfigGetDart _globalSigningGet;
   final _Str1 _globalSigningSet;
   final _GlobalConfigGetDart _gpgKeys;
+  final _Str2 _commitSignature;
   final _Str3 _deleteTag;
   final _Strings3Flag _pushTag;
   final _Str2 _mergePreview;
@@ -1767,6 +1770,14 @@ class GitFfi {
   /// The GPG keys to sign with, as raw decoded JSON. Throws a
   /// [GitFfiException] on failure.
   List<dynamic> gpgKeys() => _consumeJsonList(_gpgKeys());
+
+  /// Checks the signature of commit [id], as raw decoded JSON; null without
+  /// one. Can take some seconds. Throws a [GitFfiException] on failure.
+  Map<String, dynamic>? commitSignature(String path, String id) => _withStrings(
+        [path, id],
+        (p) =>
+            _consumeJson(_commitSignature(p[0], p[1])) as Map<String, dynamic>?,
+      );
 
   /// The proxy from git's global config, as a raw decoded JSON map (`url`
   /// is null when there is none). Throws a [GitFfiException] on failure.

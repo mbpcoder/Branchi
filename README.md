@@ -108,7 +108,8 @@ That is what Branchi is being built for.
   each repository can use its own account
 - SSH through your own `ssh`, so `~/.ssh/config` and hardware keys work: create
   keys, choose one per host or repository, enter a passphrase once per session
-- Signed commits and tags, with GPG or SSH keys, using git's own settings
+- Signed commits and tags, with GPG or SSH keys, using git's own settings; History
+  shows which commits are signed and checks the signature of the one you open
 - HTTP, HTTPS or SOCKS5 proxy (e.g. `ssh -D`) for git, for all repositories, one repository
   or a single remote
 - Auto-pull branch watcher that keeps the current branch up to date
@@ -301,6 +302,15 @@ reverting, cherry-picking and rebasing. Tags are signed if they have a message.
 If signing fails, nothing is committed; you see why, and can go on without a
 signature. This needs `gpg` or `ssh-keygen` on your computer, on Windows with
 [Git for Windows](https://gitforwindows.org). X.509 signatures aren't supported.
+
+A small pen marks signed commits in **History**. It only says that there is a
+signature; open the commit to have it checked, with the signer and the key,
+who may not be the commit's author. Like git, Branchi uses `gpg` for GPG
+signatures, and for SSH the keys listed in the file set as
+`gpg.ssh.allowedSignersFile`, without those in `gpg.ssh.revocationFile`. Unlike
+git, it never fetches missing keys, and doesn't run a `gpg.program` or
+`gpg.ssh.program` set in the repository's own config to check signatures: set it
+in your global config.
 
 ### Pull, push and auto-pull
 Fetch, pull and push from the top bar. Pushing a new branch publishes it: it

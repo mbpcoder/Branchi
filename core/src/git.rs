@@ -56,6 +56,8 @@ pub struct CommitInfo {
     pub email: String,
     pub time: DateTime<Utc>,
     pub parent_ids: Vec<String>,
+    /// Only that there is a signature, not that it is good.
+    pub signed: bool,
 }
 
 impl CommitInfo {
@@ -69,6 +71,7 @@ impl CommitInfo {
             time: DateTime::<Utc>::from_timestamp(commit.time().seconds(), 0)
                 .unwrap_or_else(Utc::now),
             parent_ids: commit.parent_ids().map(|id| id.to_string()).collect(),
+            signed: crate::verify::is_signed(commit),
         }
     }
 }

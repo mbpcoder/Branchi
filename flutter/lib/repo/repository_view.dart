@@ -27,6 +27,7 @@ import 'models.dart';
 import 'panel_layout_store.dart';
 import 'repo_controller.dart';
 import 'confirm_dialog.dart';
+import 'signature_status.dart';
 import 'stash/stash.dart';
 import 'stash/stash_dialog.dart';
 import 'stash/stash_view.dart';
@@ -1493,6 +1494,8 @@ class RepositoryViewState extends State<RepositoryView> {
             filesAsTree: _filesAsTree,
             onSelectFile: (path) => setState(() => _selectedFilePath = path),
             onOpenFile: _openFileInEditor,
+            loadSignature: (commit) =>
+                CommitSignature.check(widget.path, commit.id),
             loadPatch: (file) => GitActions.filePatch(
               widget.path,
               file.path,

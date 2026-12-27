@@ -29,6 +29,7 @@ pub mod ssh;
 pub mod stash;
 pub mod submodules;
 pub mod tags;
+pub mod verify;
 pub mod worktree;
 
 pub fn welcome_message() -> String {

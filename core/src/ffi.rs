@@ -826,6 +826,23 @@ pub extern "C" fn branchi_gpg_keys() -> *mut c_char {
     result_to_json_c_string(crate::signing::gpg_keys())
 }
 
+/// Checks the signature of commit `id`, as `{"ok": CommitSignature}`, null
+/// without one. Runs a program, which can take some seconds.
+///
+/// # Safety
+/// `path` and `id` must be valid, NUL-terminated UTF-8 C strings that outlive
+/// the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_commit_signature(
+    path: *const c_char,
+    id: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let id = c_str_to_string(id);
+    let result = GitRepo::open(&path).and_then(|repo| repo.commit_signature(&id));
+    result_to_json_c_string(result)
+}
+
 /// Returns the `http.proxy` from git's global config:
 /// `{"ok": {"url": "<url>" | null}}` or `{"error": "..."}`.
 #[no_mangle]
