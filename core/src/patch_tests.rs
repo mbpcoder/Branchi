@@ -1188,3 +1188,38 @@ fn shows_what_is_in_a_patch() {
         .unwrap();
     assert!(binary.binary);
 }
+
+#[test]
+fn aborting_never_leaves_the_repository_for_a_forged_note() {
+    let f = Fixture::new();
+    conflicting_change(&f);
+    assert!(is_conflict(&f.apply(false).unwrap()));
+    let note = f.path("b/.git").join(CHANGES);
+    let original: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&note).unwrap()).unwrap();
+    f.write(".", "outside/file.txt", "mine\n");
+    let forge = |path: &str| {
+        let mut forged = original.clone();
+        forged["before"][path] = serde_json::Value::Null;
+        fs::write(&note, forged.to_string()).unwrap();
+    };
+    for path in [
+        "../outside/file.txt",
+        ".git/config",
+        "x/../../outside/file.txt",
+    ] {
+        forge(path);
+        assert!(f.repo("b").merge_state().unwrap().is_none(), "{path}");
+        let _ = f.repo("b").abort_merge();
+        assert_eq!(f.read(".", "outside/file.txt"), "mine\n");
+        assert!(f.path("b/.git/config").exists());
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("../outside", f.path("b/link")).unwrap();
+        forge("link/file.txt");
+        f.repo("b").abort_merge().unwrap();
+        assert_eq!(f.read(".", "outside/file.txt"), "mine\n");
+        assert_eq!(f.read("b", "lines.txt").matches("<<<<").count(), 0);
+    }
+}

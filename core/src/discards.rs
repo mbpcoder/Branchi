@@ -732,7 +732,7 @@ impl GitRepo {
 
     /// The first parent folder of `path` that isn't a folder but a file or
     /// link.
-    fn blocking(&self, path: &str) -> Result<Option<(String, fs::Metadata)>> {
+    pub(crate) fn blocking(&self, path: &str) -> Result<Option<(String, fs::Metadata)>> {
         for (at, _) in path.match_indices('/') {
             match info_of(&self.file(&path[..at])?)? {
                 Some(info) if info.is_dir() => {}

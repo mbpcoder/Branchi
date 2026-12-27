@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::git::{optional, GitRepo};
 use crate::interactive_rebase::{author_script, remove_file};
 use crate::merge::{MergeKind, MergeOutcome, MergeResult, MergeState};
-use crate::patch_file::{FilePatch, Part, PatchFile, LINK, SUBMODULE};
+use crate::patch_file::{check_path, FilePatch, Part, PatchFile, LINK, SUBMODULE};
 use crate::signing::SigningFailed;
 
 const DIR: &str = "rebase-apply";
@@ -589,6 +589,10 @@ impl GitRepo {
 
     /// Deletes a file, with the folders this leaves empty.
     fn delete_file(&self, path: &str) -> Result<()> {
+        if self.blocking(path)?.is_some() {
+            // Not through a link to another folder.
+            return Ok(());
+        }
         let workdir = self.repo.workdir().context("repository has no files")?;
         remove_file(workdir.join(path)).with_context(|| format!("cannot delete {path}"))?;
         for folder in folders_of(path).collect::<Vec<_>>().into_iter().rev() {
@@ -676,8 +680,10 @@ impl GitRepo {
     fn patched_files(&self) -> Option<PatchedFiles> {
         let text = fs::read_to_string(self.changes_file()).ok()?;
         let note: PatchedFiles = serde_json::from_str(&text).ok()?;
+        // The git folder may have come from someone else, e.g. unpacked.
+        let is_inside = note.before.keys().all(|path| check_path(path).is_ok());
         // Else they were committed in a terminal.
-        (note.head == self.current_commit()).then_some(note)
+        (is_inside && note.head == self.current_commit()).then_some(note)
     }
 
     /// Forgets that a patch was applied with conflicts.
