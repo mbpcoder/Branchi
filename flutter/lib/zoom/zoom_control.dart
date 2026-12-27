@@ -16,7 +16,10 @@ class ZoomControl extends StatelessWidget {
   Widget build(BuildContext context) {
     final b = context.branchi;
     String tooltip(String key, AppShortcut shortcut) =>
-        '${translate(key)} (${AppShortcuts.label(shortcut)})';
+        AppShortcuts.hint(
+          translate(key),
+          AppShortcuts.labelOf(context, shortcut),
+        );
     final size = compact ? 24.0 : 32.0;
     final style = IconButton.styleFrom(
       minimumSize: Size.square(size),

@@ -24,8 +24,10 @@ class ActionStatsLabel extends StatelessWidget {
     final b = context.branchi;
     final style = TextStyle(
       fontSize: 12,
-      fontFamily: 'monospace',
-      fontFamilyFallback: const ['Menlo', 'Consolas', 'Courier New'],
+      fontFamily: b.codeFont ?? 'monospace',
+      fontFamilyFallback: const [
+        'monospace', 'Menlo', 'Consolas', 'Courier New', //
+      ],
       color: b.muted,
     );
 

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'code_font.dart';
+
 const String _prefsKey = 'branchi_theme_mode';
 const String _accentPrefsKey = 'branchi_accent_color';
 const String _defaultThemeMode = 'system';
@@ -74,6 +76,8 @@ class BranchiColors extends ThemeExtension<BranchiColors> {
     required this.mod,
     required this.off,
     required this.accent,
+    this.codeFont,
+    this.codeFontSize = CodeFont.defaultSize,
   });
 
   factory BranchiColors.dark({Color accent = kDefaultAccent}) => BranchiColors(
@@ -114,6 +118,23 @@ class BranchiColors extends ThemeExtension<BranchiColors> {
   final Color off;
   final Color accent;
 
+  /// The font for code that the user chose ([CodeFont]); null for
+  /// [kMonoFontFamily].
+  final String? codeFont;
+
+  /// Font size of diffs, in logical pixels.
+  final double codeFontSize;
+
+  /// Font size of the code editor.
+  double get editorFontSize => codeFontSize + 1;
+
+  /// Font of all fixed-width text. A chosen font that isn't installed
+  /// leaves the default one.
+  String get monoFontFamily => codeFont ?? kMonoFontFamily;
+  List<String> get monoFontFallback => codeFont == null
+      ? kMonoFontFallback
+      : const [kMonoFontFamily, ...kMonoFontFallback];
+
   /// Subtle diff-line backgrounds (≈8% tint of [add]/[del]).
   Color get addBg => add.withValues(alpha: 0.08);
   Color get delBg => del.withValues(alpha: 0.08);
@@ -125,6 +146,22 @@ class BranchiColors extends ThemeExtension<BranchiColors> {
   /// A 1px hairline border in [line].
   BorderSide get hairline => BorderSide(color: line);
 
+  /// These colors with the current [CodeFont].
+  BranchiColors withCodeFont() => BranchiColors(
+        bg: bg,
+        fg: fg,
+        muted: muted,
+        line: line,
+        hover: hover,
+        add: add,
+        del: del,
+        mod: mod,
+        off: off,
+        accent: accent,
+        codeFont: CodeFont.family.value,
+        codeFontSize: CodeFont.size.value.toDouble(),
+      );
+
   /// Monospace text style for hashes, branch names, paths and code.
   TextStyle mono({
     double fontSize = 12,
@@ -133,8 +170,8 @@ class BranchiColors extends ThemeExtension<BranchiColors> {
     double? height,
   }) =>
       TextStyle(
-        fontFamily: kMonoFontFamily,
-        fontFamilyFallback: kMonoFontFallback,
+        fontFamily: monoFontFamily,
+        fontFamilyFallback: monoFontFallback,
         fontSize: fontSize,
         color: color ?? fg,
         fontWeight: fontWeight,
@@ -153,6 +190,8 @@ class BranchiColors extends ThemeExtension<BranchiColors> {
     Color? mod,
     Color? off,
     Color? accent,
+    String? codeFont,
+    double? codeFontSize,
   }) {
     return BranchiColors(
       bg: bg ?? this.bg,
@@ -165,6 +204,8 @@ class BranchiColors extends ThemeExtension<BranchiColors> {
       mod: mod ?? this.mod,
       off: off ?? this.off,
       accent: accent ?? this.accent,
+      codeFont: codeFont ?? this.codeFont,
+      codeFontSize: codeFontSize ?? this.codeFontSize,
     );
   }
 
@@ -182,6 +223,8 @@ class BranchiColors extends ThemeExtension<BranchiColors> {
       mod: Color.lerp(mod, other.mod, t)!,
       off: Color.lerp(off, other.off, t)!,
       accent: Color.lerp(accent, other.accent, t)!,
+      codeFont: other.codeFont,
+      codeFontSize: other.codeFontSize,
     );
   }
 }
@@ -192,8 +235,9 @@ extension BranchiThemeContext on BuildContext {
     final theme = Theme.of(this);
     return theme.extension<BranchiColors>() ??
         (theme.brightness == Brightness.dark
-            ? BranchiColors.dark(accent: AppTheme.accent.value)
-            : BranchiColors.light(accent: AppTheme.accent.value));
+                ? BranchiColors.dark(accent: AppTheme.accent.value)
+                : BranchiColors.light(accent: AppTheme.accent.value))
+            .withCodeFont();
   }
 }
 
@@ -241,11 +285,16 @@ class AppTheme {
     await prefs.setInt(_accentPrefsKey, color.toARGB32());
   }
 
-  static ThemeData light(Color accent) =>
-      _build(BranchiColors.light(accent: accent), Brightness.light);
+  /// With the current [CodeFont].
+  static ThemeData light(Color accent) => _build(
+        BranchiColors.light(accent: accent).withCodeFont(),
+        Brightness.light,
+      );
 
-  static ThemeData dark(Color accent) =>
-      _build(BranchiColors.dark(accent: accent), Brightness.dark);
+  static ThemeData dark(Color accent) => _build(
+        BranchiColors.dark(accent: accent).withCodeFont(),
+        Brightness.dark,
+      );
 
   static ThemeData _build(BranchiColors c, Brightness brightness) {
     final onAccent = ThemeData.estimateBrightnessForColor(c.accent) ==

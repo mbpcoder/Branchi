@@ -47,14 +47,37 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_onKey);
+    FocusManager.instance.addEarlyKeyEventHandler(_keepFromFocus);
     _restoreState();
   }
+
+  /// The last event that pressed a shortcut.
+  KeyEvent? _shortcutEvent;
 
   /// Runs the app-wide shortcuts ([AppShortcuts]). Handled before the
   /// focus system, so they also work while the terminal has focus (it
   /// would otherwise send the keys to the shell).
   bool _onKey(KeyEvent event) {
     if (!mounted) return false;
+    // While the keys are held, they also stay away from the shell.
+    final isHeld = event is KeyRepeatEvent &&
+        _shortcutEvent?.physicalKey == event.physicalKey;
+    final handled = _runShortcut(event) || isHeld;
+    if (handled) {
+      _shortcutEvent = event;
+    } else if (event is KeyDownEvent) {
+      _shortcutEvent = null;
+    }
+    return handled;
+  }
+
+  /// The focused widget gets every key, whatever [_onKey] returned.
+  KeyEventResult _keepFromFocus(KeyEvent event) =>
+      identical(event, _shortcutEvent)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+
+  bool _runShortcut(KeyEvent event) {
     final match = AppShortcuts.match(event);
     if (match == null) return false;
     // Zooming also works in the settings and over dialogs.
@@ -262,6 +285,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onKey);
+    FocusManager.instance.removeEarlyKeyEventHandler(_keepFromFocus);
     for (final tab in _tabs) {
       for (final session in tab.terminalSessions) {
         session.dispose();
