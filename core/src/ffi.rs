@@ -1439,6 +1439,67 @@ pub unsafe extern "C" fn branchi_interactive_rebase(
     json_result(path, |repo| repo.interactive_rebase(&parse_json(&plan)?))
 }
 
+/// Writes commits to a patch file; `options` is JSON `CommitsToSave`.
+/// Returns `{"ok": SavedCommits}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `path` and `options` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_save_commits_as_patch(
+    path: *const c_char,
+    options: *const c_char,
+) -> *mut c_char {
+    let options = c_str_to_string(options);
+    json_result(path, |repo| {
+        repo.save_commits_as_patch(&parse_json(&options)?)
+    })
+}
+
+/// Writes uncommitted changes to a patch file; `options` is JSON
+/// `ChangesToSave`. Returns `{"ok": null}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `path` and `options` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_save_changes_as_patch(
+    path: *const c_char,
+    options: *const c_char,
+) -> *mut c_char {
+    let options = c_str_to_string(options);
+    json_result(path, |repo| {
+        repo.save_changes_as_patch(&parse_json(&options)?)
+    })
+}
+
+/// What patch file `file` holds: `{"ok": PatchInfo}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `file` must be a valid, NUL-terminated UTF-8 C string that outlives the
+/// call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_patch_info(file: *const c_char) -> *mut c_char {
+    let file = c_str_to_string(file);
+    result_to_json_c_string(crate::patch_file::patch_info(Path::new(&file)))
+}
+
+/// Applies a patch file; `options` is JSON `PatchToApply`. Once stopped on
+/// conflicts, it is continued, skipped and aborted like a rebase. Returns
+/// `{"ok": MergeOutcome}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `path` and `options` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_apply_patch(
+    path: *const c_char,
+    options: *const c_char,
+) -> *mut c_char {
+    let options = c_str_to_string(options);
+    json_result(path, |repo| repo.apply_patch(&parse_json(&options)?))
+}
+
 unsafe fn json_result<T: Serialize>(
     path: *const c_char,
     run: impl FnOnce(&mut GitRepo) -> anyhow::Result<T>,

@@ -14,7 +14,7 @@
 
 use std::cell::RefCell;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use git2::Oid;
@@ -310,7 +310,7 @@ impl GitRepo {
         result
     }
 
-    fn committer(&self) -> Result<git2::Signature<'static>> {
+    pub(crate) fn committer(&self) -> Result<git2::Signature<'static>> {
         self.repo
             .signature()
             .context("no user.name/user.email configured for this repository")
@@ -436,16 +436,7 @@ impl GitRepo {
         let commit = self
             .repo
             .find_commit(progress.steps[progress.next].oid()?)?;
-        let mut checkout = git2::build::CheckoutBuilder::new();
-        checkout
-            .allow_conflicts(true)
-            .conflict_style_merge(true)
-            .overwrite_ignored(false);
-        let mut options = git2::CherrypickOptions::new();
-        options.checkout_builder(checkout);
-        self.repo
-            .cherrypick(&commit, Some(&mut options))
-            .context("Files that git doesn't track are in the way")?;
+        self.pick_with_conflicts(&commit)?;
         // It's the rebase that is in progress, for git too.
         remove_file(self.repo.path().join("CHERRY_PICK_HEAD"))?;
         progress.stop = Stop::Conflict;
@@ -457,10 +448,70 @@ impl GitRepo {
         })
     }
 
+    /// Applies `commit` to the files and the index, conflicts included.
+    pub(crate) fn pick_with_conflicts(&self, commit: &git2::Commit<'_>) -> Result<()> {
+        self.check_nothing_in_the_way(commit)?;
+        let mut checkout = git2::build::CheckoutBuilder::new();
+        checkout
+            .allow_conflicts(true)
+            .conflict_style_merge(true)
+            .overwrite_ignored(false);
+        let mut options = git2::CherrypickOptions::new();
+        options.checkout_builder(checkout);
+        self.repo
+            .cherrypick(commit, Some(&mut options))
+            .context("Files that git doesn't track are in the way")
+    }
+
+    /// Fails if git doesn't track a file that `commit` would add. Where
+    /// there are conflicts, libgit2 leaves such a file as it is without
+    /// saying so, and it would then be taken for one of the commit.
+    fn check_nothing_in_the_way(&self, commit: &git2::Commit<'_>) -> Result<()> {
+        let workdir = self.repo.workdir().context("repository has no files")?;
+        let head = self.repo.head()?.peel_to_tree()?;
+        let parent = commit.parents().next().map(|p| p.tree()).transpose()?;
+        let diff = self
+            .repo
+            .diff_tree_to_tree(parent.as_ref(), Some(&commit.tree()?), None)?;
+        // Only another case of the same name, where that is the same file.
+        let is_removed = |path: &Path| {
+            let path = path.to_string_lossy().to_lowercase();
+            diff.deltas()
+                .filter(|delta| delta.status() == git2::Delta::Deleted)
+                .filter_map(|delta| delta.old_file().path())
+                .any(|old| old.to_string_lossy().to_lowercase() == path)
+        };
+        let mut in_the_way = Vec::new();
+        for delta in diff.deltas() {
+            if delta.status() != git2::Delta::Added {
+                continue;
+            }
+            let Some(path) = delta.new_file().path() else {
+                continue;
+            };
+            let found = path.ancestors().find(|part| {
+                let there = fs::symlink_metadata(workdir.join(part));
+                there.is_ok_and(|info| *part == path || !info.is_dir())
+            });
+            if let Some(found) = found {
+                if head.get_path(found).is_err() && !is_removed(found) {
+                    in_the_way.push(found.to_string_lossy().into_owned());
+                }
+            }
+        }
+        match in_the_way.is_empty() {
+            true => Ok(()),
+            false => bail!(
+                "These files are in the way: {}. Move them elsewhere and try again.",
+                in_the_way.join(", ")
+            ),
+        }
+    }
+
     /// Changes the files, which are all as in HEAD, to those of `commit`.
     /// Fails before changing anything when that would overwrite files git
     /// doesn't track, even ignored ones.
-    fn checkout_carefully(&self, commit: Oid) -> Result<()> {
+    pub(crate) fn checkout_carefully(&self, commit: Oid) -> Result<()> {
         let in_the_way = RefCell::new(Vec::new());
         let mut checkout = git2::build::CheckoutBuilder::new();
         checkout
@@ -824,7 +875,7 @@ impl GitRepo {
         self.forget_interactive_rebase()
     }
 
-    fn has_unstaged_changes(&self) -> Result<bool> {
+    pub(crate) fn has_unstaged_changes(&self) -> Result<bool> {
         let mut options = git2::DiffOptions::new();
         // Submodules aren't updated along with the commits.
         options.include_untracked(false).ignore_submodules(true);
@@ -833,7 +884,7 @@ impl GitRepo {
     }
 
     /// Puts the files git tracks back to how they are in HEAD.
-    fn discard_tracked_changes(&self) -> Result<()> {
+    pub(crate) fn discard_tracked_changes(&self) -> Result<()> {
         let head = self.repo.head()?.peel_to_commit()?;
         let mut paths: Vec<PathBuf> = self
             .status()?
@@ -870,7 +921,7 @@ fn message_of(commit: &git2::Commit<'_>) -> String {
     String::from_utf8_lossy(commit.message_bytes()).into_owned()
 }
 
-fn remove_file(path: PathBuf) -> Result<()> {
+pub(crate) fn remove_file(path: PathBuf) -> Result<()> {
     match fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
         _ => Ok(()),
@@ -878,7 +929,7 @@ fn remove_file(path: PathBuf) -> Result<()> {
 }
 
 /// The author in the form git reads it back from, a shell script.
-fn author_script(author: &git2::Signature<'_>) -> String {
+pub(crate) fn author_script(author: &git2::Signature<'_>) -> String {
     let quote = |bytes: &[u8]| {
         String::from_utf8_lossy(bytes)
             .replace('\'', "'\\''")
@@ -899,7 +950,6 @@ fn author_script(author: &git2::Signature<'_>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
     use std::process::Command;
     use RebaseAction::*;
 
@@ -1116,6 +1166,33 @@ mod tests {
         assert_eq!(result(out), "up to date");
         assert_eq!(f.head().id(), before);
         f.assert_done();
+    }
+
+    #[test]
+    fn stops_at_no_conflict_over_an_ignored_file() {
+        let f = Fixture::conflicting();
+        f.git(&["checkout", "-q", "HEAD~1"]);
+        f.git(&["branch", "-qf", "with-new"]);
+        f.git(&["switch", "-q", "with-new"]);
+        f.write("new.txt", "new\n");
+        f.commit("a.txt", "4\n", "five");
+        f.git(&["add", "new.txt"]);
+        f.git(&["commit", "-q", "--amend", "--no-edit"]);
+        let two = f.id("two");
+        f.git(&["reset", "-q", "--hard", &two]);
+        let five = f.git(&["rev-parse", "HEAD@{1}"]);
+        f.write("new.txt", "mine\n");
+        fs::write(f.dir.path().join(".git/info/exclude"), "new.txt\n").unwrap();
+        f.reopened(|repo| {
+            let five = repo
+                .repo
+                .find_commit(Oid::from_str(&five).unwrap())
+                .unwrap();
+            let error = repo.pick_with_conflicts(&five).unwrap_err();
+            assert!(error.to_string().contains("new.txt"), "{error}");
+        });
+        assert_eq!(f.read("new.txt").unwrap(), "mine\n");
+        assert_eq!(f.read("a.txt").unwrap(), "2\n");
     }
 
     #[test]

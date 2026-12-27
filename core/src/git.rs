@@ -1706,7 +1706,7 @@ impl GitRepo {
         let mut message = message.to_string();
         if let Some(first_hook) = first_hook {
             let source = match self.merge_state()?.map(|state| state.kind) {
-                None => "message",
+                None | Some(MergeKind::Patch) => "message",
                 Some(MergeKind::Squash) => "squash",
                 Some(_) => "merge",
             };

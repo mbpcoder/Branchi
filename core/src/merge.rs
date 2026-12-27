@@ -82,6 +82,10 @@ pub enum MergeKind {
     Rebase,
     Revert,
     CherryPick,
+    /// A patch applied as uncommitted changes.
+    Patch,
+    /// Patches applied as commits, like `git am`.
+    PatchCommits,
 }
 
 /// A merge that stopped on conflicts and waits to be finished or aborted.
@@ -91,7 +95,7 @@ pub struct MergeState {
     /// The commit message the merge will be finished with.
     pub message: String,
     pub conflicts: Vec<String>,
-    /// For a rebase: the branch being rebased, what it's rebased onto, and
+    /// For a rebase (or patches, without the names): the branch being rebased, what it's rebased onto, and
     /// which of its commits is being replayed (1-based) out of how many.
     pub branch: Option<String>,
     pub onto: Option<String>,
@@ -279,6 +283,9 @@ impl GitRepo {
         if let Some(state) = self.rebase_state()? {
             return Ok(Some(state));
         }
+        if let Some(state) = self.patch_state()? {
+            return Ok(Some(state));
+        }
         let dir = self.repo.path();
         let kind = if self.repo.state() == git2::RepositoryState::Merge {
             MergeKind::Merge
@@ -350,6 +357,7 @@ impl GitRepo {
         ) {
             self.repo.cleanup_state()?;
         }
+        self.forget_patched_files()?;
         let squash = self.repo.path().join(SQUASH_MSG);
         if squash.exists() {
             std::fs::remove_file(squash)?;
@@ -367,6 +375,9 @@ impl GitRepo {
             None => bail!("No merge in progress."),
             Some(state) if matches!(state.kind, MergeKind::Revert | MergeKind::CherryPick) => {
                 return self.abort_apply();
+            }
+            Some(state) if matches!(state.kind, MergeKind::Patch | MergeKind::PatchCommits) => {
+                return self.abort_patch();
             }
             Some(_) => {}
         }
@@ -466,7 +477,15 @@ impl GitRepo {
 
     /// Continues a rebase stopped on conflicts: commits the resolved commit
     /// (with `message`, or its original message) and replays the rest.
+    /// The same for patches being applied; those that aren't commits are just
+    /// kept.
     pub fn continue_rebase(&self, message: Option<&str>) -> Result<MergeOutcome> {
+        if self.is_applying_commits() {
+            return self.continue_patches(message);
+        }
+        if self.is_patching_files() {
+            return self.keep_patched_files();
+        }
         if self.is_rebasing_interactively() {
             return self.continue_interactive_rebase(message);
         }
@@ -486,6 +505,9 @@ impl GitRepo {
 
     /// Drops the commit the rebase stopped on and goes on with the rest.
     pub fn skip_rebase_commit(&self) -> Result<MergeOutcome> {
+        if self.is_applying_commits() {
+            return self.skip_patch();
+        }
         if self.is_rebasing_interactively() {
             return self.skip_interactive_rebase_commit();
         }

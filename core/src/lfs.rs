@@ -855,6 +855,14 @@ impl GitRepo {
         )
     }
 
+    /// Keeps `content` of `path` in Git LFS; returns its pointer.
+    pub(crate) fn lfs_store(&self, path: &str, content: &[u8]) -> Result<Vec<u8>> {
+        let workdir = self.repo.workdir().context("repository has no files")?;
+        let mut file = tempfile::NamedTempFile::new_in(self.repo.path())?;
+        file.write_all(content)?;
+        Ok(clean(workdir, path, file.path())?.into_bytes())
+    }
+
     /// The content a pointer stands for, if it's on this computer and no
     /// larger than `max`.
     pub(crate) fn lfs_content(&self, pointer: &Pointer, max: u64) -> Option<Vec<u8>> {
