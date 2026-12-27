@@ -150,6 +150,15 @@ class _Fixture {
     fail('Timed out: $finder');
   }
 
+  /// Waits for [finder] to find nothing any more.
+  Future<void> untilGone(Finder finder) async {
+    for (var i = 0; i < 250; i++) {
+      if (finder.evaluate().isEmpty) return;
+      await _pump();
+    }
+    fail('Still there: $finder');
+  }
+
   Future<void> settle() async {
     for (var i = 0; i < 20; i++) {
       await _pump();
@@ -165,6 +174,13 @@ class _Fixture {
 
   Future<void> tap(Finder finder, {int buttons = kPrimaryButton}) async {
     await until(finder);
+    // A button does nothing until what it needs is loaded.
+    await untilGone(find.ancestor(
+      of: finder,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is ButtonStyleButton && !widget.enabled,
+      ),
+    ));
     await tester.tap(finder, buttons: buttons);
     await settle();
   }
@@ -194,21 +210,36 @@ void main() {
       ..write('new.txt', 'new\n');
     await f.open();
     await f.openChanges();
-    String saved() => File(f.picker.file).readAsStringSync();
+    // Saves with the menu item [label], and returns the patch.
+    Future<String> save(String label) async {
+      final file = File(f.picker.file);
+      if (file.existsSync()) file.deleteSync();
+      await f.tap(find.text(label));
+      for (var i = 0; i < 250 && !file.existsSync(); i++) {
+        await f.settle();
+      }
+      return file.readAsStringSync();
+    }
 
     await f.tap(find.byTooltip('Patches'));
-    await f.tap(find.text('Save staged changes as patch…'));
-    expect(saved(), allOf(contains('+staged'), isNot(contains('new.txt'))));
+    expect(
+      await save('Save staged changes as patch…'),
+      allOf(contains('+staged'), isNot(contains('new.txt'))),
+    );
     expect(f.picker.suggested, 'a.txt.patch');
 
     await f.tap(find.text('new.txt').first, buttons: kSecondaryButton);
-    await f.tap(find.text('Save as patch…'));
-    expect(saved(), allOf(contains('+new'), isNot(contains('+staged'))));
+    expect(
+      await save('Save as patch…'),
+      allOf(contains('+new'), isNot(contains('+staged'))),
+    );
 
     // Staged files start ticked, others don't.
     await f.tap(find.byTooltip('Patches'));
-    await f.tap(find.text('Save ticked files as patch…'));
-    expect(saved(), allOf(contains('+staged'), isNot(contains('new.txt'))));
+    expect(
+      await save('Save ticked files as patch…'),
+      allOf(contains('+staged'), isNot(contains('new.txt'))),
+    );
     expect(f.git(['status', '--porcelain']), 'M  a.txt\n?? new.txt');
   });
 
@@ -282,13 +313,14 @@ void main() {
     expect(find.text('Skip patch'), findsOneWidget);
     // The patch's side, unlike in a rebase, where they are swapped.
     await f.tap(find.text('Use theirs'));
+    await f.untilGone(find.text('Use theirs'));
     expect(f.read('a.txt'), _lines.replaceFirst('5', 'five'));
     await f.tap(find.text('Continue'));
+    await f.untilGone(find.textContaining('Applying patch'));
     expect(
       f.git(['log', '--format=%an %s']),
       'Ann Add b\nAnn Change five\nAnn Mine\nAnn First',
     );
-    expect(find.textContaining('Applying patch'), findsNothing);
   });
 
   testWidgets('commits with conflicts are skipped', (tester) async {
@@ -299,6 +331,7 @@ void main() {
     await f.openPatch();
     await f.tap(find.text('Apply'));
     await f.tap(find.text('Skip patch'));
+    await f.untilGone(find.text('Skip patch'));
     expect(f.git(['log', '--format=%s']), 'Add b\nMine\nFirst');
   });
 
@@ -316,11 +349,12 @@ void main() {
 
     await apply();
     await f.tap(find.text('Abort patch'));
+    await f.untilGone(find.text('Applying a patch'));
     expect(f.git(['status', '--porcelain']), '');
     await apply();
     await f.tap(find.text('Use theirs'));
     await f.tap(find.text('Keep changes'));
-    expect(find.text('Applying a patch'), findsNothing);
+    await f.untilGone(find.text('Applying a patch'));
     expect(f.git(['log', '--format=%s']), 'Mine\nFirst');
     expect(f.read('a.txt'), _lines.replaceFirst('5', 'five'));
   });

@@ -232,9 +232,13 @@ pub(crate) fn shell(script: &str, dir: &Path) -> io::Result<Command> {
 const ASKPASS: &str = r#"#!/bin/sh
 # Only tells the user something, e.g. to touch a security key.
 [ "$SSH_ASKPASS_PROMPT" = none ] && exit 0
-# ssh-keygen doesn't say for which key. In ssh's words, as it's the same one.
-if [ "$1" = "Enter passphrase: " ] && [ -n "$BRANCHI_ASK_KEY" ]; then
-  set -- "Enter passphrase for key '$BRANCHI_ASK_KEY': "
+# ssh-keygen doesn't say for which key, or since OpenSSH 10 in other words than
+# ssh. In ssh's, as it's the same one.
+if [ -n "$BRANCHI_ASK_KEY" ]; then
+  case $1 in
+  "Enter passphrase: " | "Enter passphrase for \"$BRANCHI_ASK_KEY\": ")
+    set -- "Enter passphrase for key '$BRANCHI_ASK_KEY': " ;;
+  esac
 fi
 i=1
 while [ "$i" -le "${BRANCHI_ASK_COUNT:-0}" ]; do
