@@ -8,6 +8,7 @@ import '../l10n/app_locale.dart';
 import '../theme/app_theme.dart';
 import '../widgets/context_menu.dart';
 import 'changes/commit_selection.dart';
+import 'changes/diff_view_options.dart';
 import 'changes/image_diff_view.dart';
 import 'changes/unified_diff_view.dart';
 import 'commit_actions.dart';
@@ -90,6 +91,7 @@ class WorkingChangesDetail extends StatefulWidget {
     required this.onCommitAndPush,
     required this.onOpenFile,
     this.onShowHistory,
+    this.onTrackInLfs,
     required this.onRefresh,
     this.branchName,
     required this.selection,
@@ -168,6 +170,9 @@ class WorkingChangesDetail extends StatefulWidget {
   final Future<List<String>> Function(String folder) loadIgnoredFolder;
   final ValueChanged<StatusEntry> onOpenFile;
   final ValueChanged<StatusEntry>? onShowHistory;
+
+  /// Offers to keep files like this one in Git LFS.
+  final void Function(StatusEntry entry)? onTrackInLfs;
   final VoidCallback onRefresh;
 
   /// The checked-out branch, shown on the commit button ("Commit to main").
@@ -661,6 +666,11 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
         if (entry.unstaged != null && section != _Section.ignored)
           PopupMenuItem(
               value: 'revert', child: Text(translate('changes_discard'))),
+        if (widget.onTrackInLfs != null &&
+            section != _Section.ignored &&
+            entry.staged != FileChangeStatus.deleted &&
+            entry.unstaged != FileChangeStatus.deleted)
+          PopupMenuItem(value: 'lfs', child: Text(translate('lfs_track_file'))),
         if (ticked.length > 1)
           PopupMenuItem(
             value: 'discard_selected',
@@ -676,6 +686,8 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
         widget.onOpenFile(entry);
       case 'history':
         widget.onShowHistory!(entry);
+      case 'lfs':
+        widget.onTrackInLfs!(entry);
       case 'stage':
         await widget.onStage(entry);
       case 'unstage':
@@ -1226,7 +1238,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 14),
           decoration: BoxDecoration(border: Border(bottom: b.hairline)),
-          child: Row(
+          child: LayoutBuilder(builder: (context, constraints) => Row(
             children: [
               Flexible(
                 child: Text(
@@ -1237,7 +1249,10 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
                   style: b.mono(fontSize: 12),
                 ),
               ),
-              if (diff != null && !diff.isBinary) ...[
+              // The buttons need the room when it's narrow.
+              if (diff != null &&
+                  !diff.isBinary &&
+                  constraints.maxWidth >= 440) ...[
                 const SizedBox(width: 12),
                 Text('+${diff.additions}',
                     style: TextStyle(color: b.add, fontSize: 12)),
@@ -1246,6 +1261,8 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
                     style: TextStyle(color: b.del, fontSize: 12)),
               ],
               const Spacer(),
+              if (diff != null && diff.hunks.isNotEmpty)
+                const DiffViewToggles(),
               _IconAction(
                 icon: Icons.open_in_new,
                 tooltip: translate('changes_open_in_editor'),
@@ -1276,7 +1293,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
                         : widget.onStage(entry),
               ),
             ],
-          ),
+          )),
         ),
         Expanded(
           child: FileDiffView(

@@ -409,6 +409,10 @@ void main() {
     for (final label in ['Fetch', 'Pull', 'Submodules', 'Git hooks']) {
       expect(find.text(label).hitTestable(), findsOneWidget, reason: label);
     }
+    // The menu scrolls to the ones that don't fit.
+    await tester.ensureVisible(find.text('Git LFS'));
+    await tester.pumpAndSettle();
+    expect(find.text('Git LFS').hitTestable(), findsOneWidget);
   });
 }
 

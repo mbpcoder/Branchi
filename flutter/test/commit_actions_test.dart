@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:branchi/repo/changes/diff_view_options.dart';
 import 'package:branchi/repo/changes/unified_diff_view.dart';
 import 'package:branchi/repo/commit_list.dart';
 import 'package:branchi/repo/repo_controller.dart';
@@ -206,6 +207,38 @@ void main() {
     expect(added(), '+two,+late');
     await f.tap(find.text('Stage hunk'));
     expect(added(), '+one,+two,+late');
+  });
+
+  testWidgets('stages picked lines side by side; numbers lines in History',
+      (tester) async {
+    DiffViewOptions.sideBySide.value = true;
+    addTearDown(() => DiffViewOptions.sideBySide.value = false);
+    final f = _Fixture(tester)..commit('a.txt', 'one\ntwo\nthree\n', 'First');
+    f.commit('a.txt', 'one\ntwo.\nthree\n', 'Second');
+    f.write('a.txt', 'one\nzero\ntwo!\nthree\n');
+    await f.open();
+    f.controller.section = RepoSection.changes;
+    await f.settle();
+    if (find.byType(UnifiedDiffView).evaluate().isEmpty) {
+      await f.tap(find.text('a.txt').first);
+    }
+    Finder inDiff(String text) => find.descendant(
+          of: find.byType(UnifiedDiffView),
+          matching: find.text(text),
+        );
+    // "three" is on both sides, so there are two of them.
+    expect(inDiff('three'), findsNWidgets(2));
+    // The old line 2, and what is line 3 in the new file.
+    await f.tap(inDiff('2').last);
+    await f.tap(inDiff('3').first);
+    await f.tap(find.text('Stage selected lines (2)'));
+    expect(f.git(['show', ':a.txt']), 'one\ntwo!\nthree');
+
+    f.controller.section = RepoSection.history;
+    await f.settle();
+    await f.tap(f.inHistory('Second'));
+    expect(inDiff('@@ -1,3 +1,3 @@'), findsOneWidget);
+    expect(inDiff('2'), findsNWidgets(2));
   });
 
   testWidgets('history loads on scrolling, and search covers all of it',

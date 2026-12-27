@@ -476,6 +476,21 @@ class GitFfi {
         _deleteHook = lib.lookupFunction<_Strings2, _Strings2>(
           'branchi_delete_hook',
         ),
+        _lfsState = lib.lookupFunction<_Strings1, _Strings1>(
+          'branchi_lfs_state',
+        ),
+        _lfsPatterns = lib.lookupFunction<_Strings1, _Strings1>(
+          'branchi_lfs_patterns',
+        ),
+        _lfsTrack = lib.lookupFunction<_Strings2FlagNative, _Strings2Flag>(
+          'branchi_lfs_track',
+        ),
+        _lfsUntrack = lib.lookupFunction<_Strings3, _Strings3>(
+          'branchi_lfs_untrack',
+        ),
+        _lfsDownload = lib.lookupFunction<_Strings1, _Strings1>(
+          'branchi_lfs_download',
+        ),
         _submodules = lib.lookupFunction<_Strings1, _Strings1>(
           'branchi_submodules',
         ),
@@ -707,6 +722,11 @@ class GitFfi {
   final _Strings3 _saveHook;
   final _Strings2Flag _enableHook;
   final _Strings2 _deleteHook;
+  final _Strings1 _lfsState;
+  final _Strings1 _lfsPatterns;
+  final _Strings2Flag _lfsTrack;
+  final _Strings3 _lfsUntrack;
+  final _Strings1 _lfsDownload;
   final _Strings1 _submodules;
   final _Strings2 _updateSubmodules;
   final _Strings4 _addSubmodule;
@@ -1359,6 +1379,26 @@ class GitFfi {
 
   String? deleteHook(String path, String name) =>
       _withStrings([path, name], (p) => _consumeError(_deleteHook(p[0], p[1])));
+
+  Map<String, dynamic> lfsState(String path) =>
+      _withStrings([path], (p) => _consumeJsonMap(_lfsState(p[0])));
+
+  List<dynamic> lfsPatterns(String path) =>
+      _withStrings([path], (p) => _consumeJsonList(_lfsPatterns(p[0])));
+
+  /// Null on success, else the error, like the next ones.
+  String? lfsTrack(String path, String pattern, bool exact) => _withStrings(
+        [path, pattern],
+        (p) => _consumeError(_lfsTrack(p[0], p[1], exact)),
+      );
+
+  String? lfsUntrack(String path, String pattern, String file) => _withStrings(
+        [path, pattern, file],
+        (p) => _consumeError(_lfsUntrack(p[0], p[1], p[2])),
+      );
+
+  String? lfsDownload(String path) =>
+      _withStrings([path], (p) => _consumeError(_lfsDownload(p[0])));
 
   List<dynamic> submodules(String path) =>
       _withStrings([path], (p) => _consumeJsonList(_submodules(p[0])));

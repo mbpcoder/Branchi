@@ -118,6 +118,10 @@ class BranchiColors extends ThemeExtension<BranchiColors> {
   Color get addBg => add.withValues(alpha: 0.08);
   Color get delBg => del.withValues(alpha: 0.08);
 
+  /// Behind the words that changed within a diff line.
+  Color get addWordBg => add.withValues(alpha: 0.24);
+  Color get delWordBg => del.withValues(alpha: 0.24);
+
   /// A 1px hairline border in [line].
   BorderSide get hairline => BorderSide(color: line);
 

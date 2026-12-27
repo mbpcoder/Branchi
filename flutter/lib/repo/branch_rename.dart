@@ -1,5 +1,6 @@
 import '../settings/watcher_preferences.dart';
 import 'branch_base_prefs.dart';
+import 'branch_pins.dart';
 import 'git_actions.dart';
 import 'worktree/worktree.dart';
 
@@ -24,6 +25,7 @@ Future<GitActionResult> renameBranch(
     // Then only for this one.
   }
   for (final folder in folders) {
+    await BranchPins.renameLocal(folder, name, newName);
     if (await BranchBasePrefs.load(folder) == name) {
       await BranchBasePrefs.save(folder, newName);
     }

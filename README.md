@@ -40,6 +40,7 @@ GitHub Desktop, GitKraken or TortoiseGit, give Branchi a try.
   - [Submodules](#submodules)
   - [Git hooks](#git-hooks)
   - [Signed commits and tags](#signed-commits-and-tags)
+  - [Git LFS](#git-lfs)
   - [Pull, push and auto-pull](#pull-push-and-auto-pull)
   - [Tabs for many repositories](#tabs-for-many-repositories)
   - [Update all repositories in a folder](#update-all-repositories-in-a-folder)
@@ -77,6 +78,8 @@ That is what Branchi is being built for.
 
 - The full history of any branch or tag, searchable by message, author or
   commit id, with file-by-file diffs
+- Text diffs in one column or side by side, with the changed words marked and
+  long lines wrapped if you like
 - Image diffs: the old and new picture side by side, with a swipe divider or
   as an onion skin
 - A commit graph that shows where branches split and merge
@@ -87,6 +90,7 @@ That is what Branchi is being built for.
 - Tags: create, push and delete them
 - Branches grouped into folders (`feature/`, `hotfix/`, …) and a separate
   Remote section with each remote (`origin`, `upstream`, …) on its own
+- Pin branches to the top, and sort them by name or by last commit
 - Merge, rebase, create, rename and delete branches from a branch's right-click
   menu; deleting a branch with unmerged commits asks a second time
 - Stage or unstage files, hunks or single lines
@@ -108,6 +112,7 @@ That is what Branchi is being built for.
   each repository can use its own account
 - SSH through your own `ssh`, so `~/.ssh/config` and hardware keys work: create
   keys, choose one per host or repository, enter a passphrase once per session
+- Git LFS: large files are committed, checked out, pushed and pulled as such
 - Signed commits and tags, with GPG or SSH keys, using git's own settings; History
   shows which commits are signed and checks the signature of the one you open
 - HTTP, HTTPS or SOCKS5 proxy (e.g. `ssh -D`) for git, for all repositories, one repository
@@ -218,6 +223,12 @@ in one step. Right-click a file or folder to discard its changes, or use
 **Stage hunk** in its diff, or click line numbers (Shift+click for a range).
 The **Files** view is a file tree with a built-in code editor.
 
+A diff marks the words that changed within a line. The two buttons above it
+put the old and new version **side by side** (where the panel is wide enough)
+and **wrap** long lines; both apply to every text diff, in Changes, History and
+stashes, and are remembered. Side by side, lines are picked and hunks staged the
+same way, and copying takes the text of the side you clicked.
+
 A changed image (PNG, JPEG, GIF, WebP, BMP, ICO) is shown before and after,
 **side by side**, with a **swipe** divider or as an **onion skin**, with its
 dimensions and file size. An SVG opens as a text diff; choose **Image** above it
@@ -257,6 +268,9 @@ local branch shows how far it is ahead of or behind the base branch (`main`
 by default, or any branch you pick). Right-click a branch to check it out,
 update it, merge it into the current branch, rebase onto it, merge the base
 branch into it, start a new branch from it, push it, rename it or delete it.
+**Pin to top** keeps a branch above the folders, under its full name; pins
+are saved for each repository on this computer only. The sidebar's `⋯` menu
+sorts branches by name or by last commit, newest first, in every repository.
 **Push to…** pushes it to another remote without changing the one it tracks.
 Renaming a branch doesn't rename it on the server: the next push creates it
 there under its new name, after asking, and tracks that one. Deleting a
@@ -304,13 +318,24 @@ signature. This needs `gpg` or `ssh-keygen` on your computer, on Windows with
 [Git for Windows](https://gitforwindows.org). X.509 signatures aren't supported.
 
 A small pen marks signed commits in **History**. It only says that there is a
-signature; open the commit to have it checked, with the signer and the key,
+signature; open the commit to have it checked and see the key and the signer,
 who may not be the commit's author. Like git, Branchi uses `gpg` for GPG
 signatures, and for SSH the keys listed in the file set as
 `gpg.ssh.allowedSignersFile`, without those in `gpg.ssh.revocationFile`. Unlike
 git, it never fetches missing keys, and doesn't run a `gpg.program` or
 `gpg.ssh.program` set in the repository's own config to check signatures: set it
 in your global config.
+
+### Git LFS
+Repositories with [Git LFS](https://git-lfs.com) work as in a terminal: Branchi
+commits the pointers, uploads the files with a push, and downloads missing ones
+after a clone, pull or checkout. To keep more files in it, right-click one in
+**Changes** and choose **Keep in Git LFS…**, or open **Git LFS** in the toolbar.
+Commits made before that stay as they are.
+
+This needs `git-lfs`, which comes with [Git for Windows](https://gitforwindows.org).
+Without it, changes to files in Git LFS can't be committed, so a large file never
+ends up in git by accident. File locks aren't supported.
 
 ### Pull, push and auto-pull
 Fetch, pull and push from the top bar. Pushing a new branch publishes it: it

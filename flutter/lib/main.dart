@@ -8,6 +8,7 @@ import 'app.dart';
 import 'l10n/app_calendar.dart';
 import 'l10n/app_locale.dart';
 import 'logs/file_logger.dart';
+import 'repo/changes/diff_view_options.dart';
 import 'repo/ssh_prompt.dart';
 import 'settings/shell_preferences.dart';
 import 'settings/watcher_preferences.dart';
@@ -45,6 +46,7 @@ Future<void> main() async {
     await AppCalendarSettings.load();
     await AppTheme.load();
     await InterfaceZoom.load();
+    await DiffViewOptions.load();
     await ShellPreferences.load();
     await UpdateService.load();
     // Applies "remove deleted remote branches" to the core before any fetch.

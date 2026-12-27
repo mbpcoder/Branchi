@@ -391,7 +391,10 @@ impl GitRepo {
                 if let Some(parent) = file.parent() {
                     std::fs::create_dir_all(parent)?;
                 }
-                std::fs::write(&file, blob.content())?;
+                let content = crate::lfs::Pointer::parse(blob.content())
+                    .and_then(|pointer| self.lfs_content(&pointer, u64::MAX));
+                std::fs::write(&file, content.as_deref().unwrap_or(blob.content()))?;
+                let _storing = crate::lfs::storing();
                 index.add_path(std::path::Path::new(path))?;
             }
             None => {
