@@ -9,7 +9,6 @@ import 'package:branchi/repo/working_changes_panel.dart';
 import 'package:branchi/theme/app_theme.dart';
 import 'package:branchi/zoom/interface_zoom.dart';
 import 'package:branchi/zoom/zoom_binding.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
