@@ -48,12 +48,13 @@ class TagActions {
     String repo,
     String name,
     String commitId,
-    String message,
-  ) =>
-      GitActions.run(
-        'tag $name',
-        (ffi) => ffi.createTag(repo, name, commitId, message),
-      );
+    String message, {
+    bool unsigned = false,
+  }) =>
+      GitActions.run('tag $name', (ffi) {
+        ffi.createTag(repo, name, commitId, message);
+        return null;
+      }, unsigned: unsigned);
 
   static Future<GitActionResult> push(
     String repo,

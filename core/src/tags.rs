@@ -5,6 +5,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use crate::git::GitRepo;
+use crate::signing::without_signature;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TagInfo {
@@ -38,7 +39,10 @@ impl GitRepo {
             tags.push(TagInfo {
                 name,
                 commit_id: commit.id().to_string(),
-                message: annotated.map(|tag| tag.message().unwrap_or_default().trim().to_string()),
+                message: annotated.map(|tag| {
+                    let message = tag.message().unwrap_or_default();
+                    without_signature(message).trim().to_string()
+                }),
                 time: DateTime::<Utc>::from_timestamp(seconds, 0).unwrap_or_default(),
             });
         }
@@ -64,8 +68,7 @@ impl GitRepo {
                 .repo
                 .signature()
                 .context("no user.name/user.email configured for this repository")?;
-            self.repo
-                .tag(name, commit.as_object(), &tagger, message.trim(), false)?;
+            self.new_tag(name, commit.as_object(), &tagger, message.trim())?;
         }
         Ok(())
     }

@@ -3,7 +3,9 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'l10n/app_locale.dart';
 import 'l10n/translations.dart';
+import 'shortcuts/app_shortcuts.dart';
 import 'theme/app_theme.dart';
+import 'theme/code_font.dart';
 import 'welcome/welcome_screen.dart';
 
 /// For dialogs that no widget asks for.
@@ -20,9 +22,10 @@ class BranchiApp extends StatelessWidget {
         return ValueListenableBuilder<ThemeMode>(
           valueListenable: AppTheme.themeMode,
           builder: (context, themeMode, _) {
-            return ValueListenableBuilder<Color>(
-              valueListenable: AppTheme.accent,
-              builder: (context, accent, _) {
+            return ListenableBuilder(
+              listenable: Listenable.merge([AppTheme.accent, CodeFont.changes]),
+              builder: (context, _) {
+                final accent = AppTheme.accent.value;
                 return MaterialApp(
                   navigatorKey: navigatorKey,
                   title: 'Branchi',
@@ -38,6 +41,7 @@ class BranchiApp extends StatelessWidget {
                   themeMode: themeMode,
                   theme: AppTheme.light(accent),
                   darkTheme: AppTheme.dark(accent),
+                  builder: (_, child) => ShortcutScope(child: child!),
                   home: const WelcomeScreen(),
                 );
               },

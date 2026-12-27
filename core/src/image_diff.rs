@@ -8,6 +8,7 @@ use std::io::{ErrorKind, Read};
 use std::path::{Component, Path};
 
 use crate::git::GitRepo;
+use crate::lfs::Pointer;
 
 /// Larger images aren't loaded, only their size is reported.
 const MAX_SIZE: u64 = 20 * 1024 * 1024;
@@ -35,6 +36,8 @@ pub enum Change {
     Commits { oldest: String, newest: String },
     /// What the stash with this id holds.
     Stash { id: String },
+    /// What this discard threw away.
+    Discard { id: String },
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -127,6 +130,14 @@ impl GitRepo {
                     blob(new)?,
                 )
             }
+            Change::Discard { id } => {
+                let (base, saved) = self.saved_image(id, file)?;
+                let new = match saved {
+                    Some(saved) => self.side_on_disk(&saved, max)?,
+                    None => Side::Absent,
+                };
+                (blob(base)?, new)
+            }
         };
         Ok(ImageDiff { old, new })
     }
@@ -157,7 +168,7 @@ impl GitRepo {
         if size as u64 > max {
             return Ok(Side::TooLarge { size: size as u64 });
         }
-        Ok(Side::of(self.repo.find_blob(id)?.content()))
+        Ok(self.side_of(self.repo.find_blob(id)?.content(), max))
     }
 
     /// `file` as it is on disk. Never reads outside of the working tree: a
@@ -183,12 +194,17 @@ impl GitRepo {
         if !info.is_file() {
             return Ok(Side::Absent);
         }
-        if info.len() > max {
-            return Ok(Side::TooLarge { size: info.len() });
+        self.side_on_disk(&full, max)
+    }
+
+    fn side_on_disk(&self, file: &Path, max: u64) -> Result<Side> {
+        let size = file.metadata()?.len();
+        if size > max {
+            return Ok(Side::TooLarge { size });
         }
         // It may be growing.
         let mut content = Vec::new();
-        std::fs::File::open(&full)?
+        std::fs::File::open(file)?
             .take(max + 1)
             .read_to_end(&mut content)?;
         if content.len() as u64 > max {
@@ -196,7 +212,21 @@ impl GitRepo {
                 size: content.len() as u64,
             });
         }
-        Ok(Side::of(&content))
+        Ok(self.side_of(&content, max))
+    }
+
+    /// The real content of a Git LFS file, if it's on this computer.
+    fn side_of(&self, content: &[u8], max: u64) -> Side {
+        let Some(pointer) = Pointer::parse(content) else {
+            return Side::of(content);
+        };
+        match self.lfs_content(&pointer, max) {
+            Some(content) => Side::of(&content),
+            None if pointer.size > max => Side::TooLarge { size: pointer.size },
+            None => Side::Lfs {
+                size: Some(pointer.size),
+            },
+        }
     }
 }
 

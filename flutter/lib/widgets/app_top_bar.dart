@@ -8,6 +8,7 @@ import '../repo/choose_remote.dart';
 import '../repo/file_explorer.dart';
 import '../repo/git_actions.dart';
 import '../repo/hooks/hooks_dialog.dart';
+import '../repo/lfs/lfs_dialog.dart';
 import '../repo/remotes_dialog.dart';
 import '../repo/repo_controller.dart';
 import '../repo/submodules/submodules_dialog.dart';
@@ -28,7 +29,7 @@ const double kRepoToolbarHeight = 46;
 /// 1. `Branchi  [tab] [tab] [+]  …  ☾ 📌 ⚙` - the open tabs, with the
 ///    app-wide buttons.
 /// 2. `[branch]  [History | Changes N | Files | TODO | Report]  …
-///    📁 >_ ⚙ [submodules] [hooks]  [● Auto 1:42 ▾]  Fetch  Pull  [Push]` - the selected tab's
+///    📁 >_ ⚙ [submodules] [hooks] [LFS]  [● Auto 1:42 ▾]  Fetch  Pull  [Push]` - the selected tab's
 ///    repository toolbar; only when that tab has a repository open
 ///    ([controller] non-null).
 ///
@@ -202,6 +203,15 @@ class AppTopBar extends StatelessWidget {
           label: translate('hooks'),
           icon: Icons.phishing,
           onTap: () => showHooksDialog(
+            context,
+            repo: path,
+            onChanged: controller.refresh,
+          ),
+        ),
+        (
+          label: 'Git LFS',
+          icon: Icons.inventory_2_outlined,
+          onTap: () => showLfsDialog(
             context,
             repo: path,
             onChanged: controller.refresh,
@@ -386,7 +396,7 @@ class _SectionTabs extends StatelessWidget {
     }) {
       final selected = controller.section == section;
       return Tooltip(
-        message: AppShortcuts.label(shortcut),
+        message: AppShortcuts.labelOf(context, shortcut),
         waitDuration: const Duration(milliseconds: 500),
         child: GestureDetector(
         onTap: () => controller.section = section,

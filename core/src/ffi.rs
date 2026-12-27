@@ -87,9 +87,10 @@ fn hide_logins(text: &str) -> String {
 
 /// Converts a `Result` into a JSON string of the shape
 /// `{"ok": <value>}` or `{"error": "<message>", "hook": HookFailed | null,
-/// "rejected": PushRejected | null}`, where `hook` is the git hook that
-/// stopped it, if one did, and `rejected` is set for a push that the
-/// server's branch is in the way of. Unlike [`result_to_c_string`] this always returns a non-null pointer, which
+/// "rejected": PushRejected | null, "signing": SigningFailed | null}`, where
+/// `hook` is the git hook that stopped it, if one did, `rejected` is set for
+/// a push that the server's branch is in the way of, and `signing` when a
+/// commit or tag couldn't be signed. Unlike [`result_to_c_string`] this always returns a non-null pointer, which
 /// callers must still free with [`branchi_free_string`].
 fn result_to_json_c_string<T: Serialize>(result: anyhow::Result<T>) -> *mut c_char {
     let payload = match result {
@@ -98,7 +99,13 @@ fn result_to_json_c_string<T: Serialize>(result: anyhow::Result<T>) -> *mut c_ch
             log::error!("{}", hide_logins(&format!("{err:?}")));
             let hook = err.downcast_ref::<crate::hooks::HookFailed>();
             let rejected = err.downcast_ref::<crate::force_push::PushRejected>();
-            serde_json::json!({ "error": error_text(&err), "hook": hook, "rejected": rejected })
+            let signing = err.downcast_ref::<crate::signing::SigningFailed>();
+            serde_json::json!({
+                "error": error_text(&err),
+                "hook": hook,
+                "rejected": rejected,
+                "signing": signing,
+            })
         }
     };
     let text = serde_json::to_string(&payload)
@@ -510,25 +517,9 @@ pub unsafe extern "C" fn branchi_unstage(
     result_to_c_string(result)
 }
 
-/// Discards working-tree changes to `file_path` in the repository at
-/// `path`, restoring it to the version in the index.
-///
-/// # Safety
-/// `path` and `file_path` must be valid, NUL-terminated UTF-8 C strings that
-/// outlive the call.
-#[no_mangle]
-pub unsafe extern "C" fn branchi_revert_file(
-    path: *const c_char,
-    file_path: *const c_char,
-) -> *mut c_char {
-    let path = c_str_to_string(path);
-    let file_path = c_str_to_string(file_path);
-    let result = GitRepo::open(&path).and_then(|repo| repo.revert_file(&file_path));
-    result_to_c_string(result)
-}
-
 /// Discards working-tree changes to several files at once. `paths` is a
-/// JSON array; see [`GitRepo::discard_files`].
+/// JSON array; see [`GitRepo::discard_files`]. Returns `{"ok": id}`, null if
+/// nothing changed, or `{"error": "..."}`.
 ///
 /// # Safety
 /// `path` and `paths` must be valid, NUL-terminated UTF-8 C strings that
@@ -538,12 +529,92 @@ pub unsafe extern "C" fn branchi_discard_files(
     path: *const c_char,
     paths: *const c_char,
 ) -> *mut c_char {
-    let path = c_str_to_string(path);
     let paths = c_str_to_string(paths);
-    let result = serde_json::from_str::<Vec<String>>(&paths)
-        .map_err(anyhow::Error::from)
-        .and_then(|paths| GitRepo::open(&path)?.discard_files(&paths));
-    result_to_c_string(result)
+    json_result(path, |repo| {
+        repo.discard_files(&parse_json::<Vec<String>>(&paths)?)
+    })
+}
+
+/// The recent discards, newest first: `{"ok": [Discard]}` or
+/// `{"error": "..."}`.
+///
+/// # Safety
+/// `path` must be a valid, NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_discards(path: *const c_char) -> *mut c_char {
+    json_result(path, |repo| repo.discards())
+}
+
+/// The files of discard `id`, like [`branchi_commit_diff`].
+///
+/// # Safety
+/// `path` and `id` must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_discard_diff(
+    path: *const c_char,
+    id: *const c_char,
+) -> *mut c_char {
+    let id = c_str_to_string(id);
+    json_result(path, |repo| repo.discard_diff(&id))
+}
+
+/// A patch that [`branchi_discard_diff`] left out: `{"ok": text}` or
+/// `{"error": "..."}`.
+///
+/// # Safety
+/// All arguments must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_discard_file_patch(
+    path: *const c_char,
+    id: *const c_char,
+    file: *const c_char,
+) -> *mut c_char {
+    let (id, file) = (c_str_to_string(id), c_str_to_string(file));
+    json_result(path, |repo| repo.discard_file_patch(&id, &file))
+}
+
+/// Restores discard `id`; `files` is a JSON array, or null for all. Returns
+/// `{"ok": RestoredDiscard}` or `{"error": "..."}`; see
+/// [`GitRepo::restore_discard`].
+///
+/// # Safety
+/// `path`, `id` and `files` must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_restore_discard(
+    path: *const c_char,
+    id: *const c_char,
+    files: *const c_char,
+    overwrite: bool,
+) -> *mut c_char {
+    let (id, files) = (c_str_to_string(id), c_str_to_string(files));
+    json_result(path, |repo| {
+        let files: Option<Vec<String>> = parse_json(&files)?;
+        repo.restore_discard(&id, files.as_deref(), overwrite)
+    })
+}
+
+/// Deletes discard `id`.
+///
+/// # Safety
+/// `path` and `id` must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_delete_discard(
+    path: *const c_char,
+    id: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let id = c_str_to_string(id);
+    result_to_c_string(GitRepo::open(&path).and_then(|repo| repo.delete_discard(&id)))
+}
+
+/// Deletes the discards that are too old to keep.
+///
+/// # Safety
+/// `path` must be a valid, NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_delete_old_discards(path: *const c_char) -> *mut c_char {
+    let path = c_str_to_string(path);
+    result_to_c_string(GitRepo::open(&path).and_then(|repo| repo.delete_old_discards()))
 }
 
 /// Commits the current index in the repository at `path` with `message`,
@@ -785,6 +856,55 @@ pub unsafe extern "C" fn branchi_global_config_set(
     let name = c_str_to_string(name);
     let email = c_str_to_string(email);
     result_to_c_string(git::set_global_identity(&name, &email))
+}
+
+/// Leaves the commits and tags that this thread makes unsigned, or not.
+#[no_mangle]
+pub extern "C" fn branchi_skip_signing(skip: bool) {
+    crate::signing::skip_signing(skip);
+}
+
+/// Signing in git's global config, as `{"ok": SigningSettings}`.
+#[no_mangle]
+pub extern "C" fn branchi_global_signing_get() -> *mut c_char {
+    result_to_json_c_string(crate::signing::global_signing())
+}
+
+/// Changes signing in git's global config; `settings` is JSON
+/// `SigningSettings`.
+///
+/// # Safety
+/// `settings` must be a valid, NUL-terminated UTF-8 C string that outlives
+/// the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_global_signing_set(settings: *const c_char) -> *mut c_char {
+    let settings = c_str_to_string(settings);
+    result_to_c_string(
+        parse_json(&settings).and_then(|settings| crate::signing::set_global_signing(&settings)),
+    )
+}
+
+/// The user's GPG keys that can sign, as `{"ok": [GpgKey]}`.
+#[no_mangle]
+pub extern "C" fn branchi_gpg_keys() -> *mut c_char {
+    result_to_json_c_string(crate::signing::gpg_keys())
+}
+
+/// Checks the signature of commit `id`, as `{"ok": CommitSignature}`, null
+/// without one. Runs a program, which can take some seconds.
+///
+/// # Safety
+/// `path` and `id` must be valid, NUL-terminated UTF-8 C strings that outlive
+/// the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_commit_signature(
+    path: *const c_char,
+    id: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let id = c_str_to_string(id);
+    let result = GitRepo::open(&path).and_then(|repo| repo.commit_signature(&id));
+    result_to_json_c_string(result)
 }
 
 /// Returns the `http.proxy` from git's global config:
@@ -1400,12 +1520,133 @@ pub unsafe extern "C" fn branchi_interactive_rebase(
     json_result(path, |repo| repo.interactive_rebase(&parse_json(&plan)?))
 }
 
+/// Writes commits to a patch file; `options` is JSON `CommitsToSave`.
+/// Returns `{"ok": SavedCommits}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `path` and `options` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_save_commits_as_patch(
+    path: *const c_char,
+    options: *const c_char,
+) -> *mut c_char {
+    let options = c_str_to_string(options);
+    json_result(path, |repo| {
+        repo.save_commits_as_patch(&parse_json(&options)?)
+    })
+}
+
+/// Writes uncommitted changes to a patch file; `options` is JSON
+/// `ChangesToSave`. Returns `{"ok": null}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `path` and `options` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_save_changes_as_patch(
+    path: *const c_char,
+    options: *const c_char,
+) -> *mut c_char {
+    let options = c_str_to_string(options);
+    json_result(path, |repo| {
+        repo.save_changes_as_patch(&parse_json(&options)?)
+    })
+}
+
+/// What patch file `file` holds: `{"ok": PatchInfo}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `file` must be a valid, NUL-terminated UTF-8 C string that outlives the
+/// call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_patch_info(file: *const c_char) -> *mut c_char {
+    let file = c_str_to_string(file);
+    result_to_json_c_string(crate::patch_file::patch_info(Path::new(&file)))
+}
+
+/// Applies a patch file; `options` is JSON `PatchToApply`. Once stopped on
+/// conflicts, it is continued, skipped and aborted like a rebase. Returns
+/// `{"ok": MergeOutcome}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `path` and `options` must be valid, NUL-terminated UTF-8 C strings that
+/// outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_apply_patch(
+    path: *const c_char,
+    options: *const c_char,
+) -> *mut c_char {
+    let options = c_str_to_string(options);
+    json_result(path, |repo| repo.apply_patch(&parse_json(&options)?))
+}
+
 unsafe fn json_result<T: Serialize>(
     path: *const c_char,
     run: impl FnOnce(&mut GitRepo) -> anyhow::Result<T>,
 ) -> *mut c_char {
     let path = c_str_to_string(path);
     result_to_json_c_string(GitRepo::open(&path).and_then(|mut repo| run(&mut repo)))
+}
+
+/// How the repository uses Git LFS: `{"ok": LfsState}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `path` must be a valid, NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_lfs_state(path: *const c_char) -> *mut c_char {
+    json_result(path, |repo| repo.lfs_state())
+}
+
+/// The files kept in Git LFS: `{"ok": [LfsPattern]}` or `{"error": "..."}`.
+///
+/// # Safety
+/// `path` must be a valid, NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_lfs_patterns(path: *const c_char) -> *mut c_char {
+    json_result(path, |repo| repo.lfs_patterns())
+}
+
+/// Keeps files like `pattern` in Git LFS, or with `exact` the file of that
+/// name. Returns null on success, or an error message.
+///
+/// # Safety
+/// All strings must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_lfs_track(
+    path: *const c_char,
+    pattern: *const c_char,
+    exact: bool,
+) -> *mut c_char {
+    let (path, pattern) = (c_str_to_string(path), c_str_to_string(pattern));
+    result_to_c_string(GitRepo::open(&path).and_then(|repo| repo.lfs_track(&pattern, exact)))
+}
+
+/// Removes `pattern` from the `.gitattributes` `file`. Returns null on
+/// success, or an error message.
+///
+/// # Safety
+/// All arguments must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_lfs_untrack(
+    path: *const c_char,
+    pattern: *const c_char,
+    file: *const c_char,
+) -> *mut c_char {
+    let (path, pattern) = (c_str_to_string(path), c_str_to_string(pattern));
+    let file = c_str_to_string(file);
+    result_to_c_string(GitRepo::open(&path).and_then(|repo| repo.lfs_untrack(&pattern, &file)))
+}
+
+/// Downloads the Git LFS files that are missing. Returns null on success, or
+/// an error message.
+///
+/// # Safety
+/// `path` must be a valid, NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_lfs_download(path: *const c_char) -> *mut c_char {
+    let path = c_str_to_string(path);
+    result_to_c_string(GitRepo::open(&path).and_then(|repo| repo.lfs_download()))
 }
 
 /// Every stash, newest first: `{"ok": [StashEntry]}` or `{"error": "..."}`.
@@ -1643,6 +1884,18 @@ pub unsafe extern "C" fn branchi_last_commit(path: *const c_char) -> *mut c_char
     result_to_json_c_string(GitRepo::open(&path).and_then(|repo| repo.last_commit()))
 }
 
+/// People and scopes to pick from while writing a commit message, as
+/// `{"ok": CommitSuggestions}`.
+///
+/// # Safety
+/// `path` must be valid, NUL-terminated UTF-8 C
+/// strings that outlive the call.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_commit_suggestions(path: *const c_char) -> *mut c_char {
+    let path = c_str_to_string(path);
+    result_to_json_c_string(GitRepo::open(&path).and_then(|repo| repo.commit_suggestions()))
+}
+
 /// Amends the last commit; `options` is JSON `AmendOptions`. Returns the
 /// new commit's id as `{"ok": "<id>"}`.
 ///
@@ -1797,7 +2050,7 @@ pub unsafe extern "C" fn branchi_create_tag(
     let name = c_str_to_string(name);
     let commit_id = c_str_to_string(commit_id);
     let message = c_str_to_string(message);
-    result_to_c_string(
+    result_to_json_c_string(
         GitRepo::open(&path).and_then(|repo| repo.create_tag(&name, &commit_id, &message)),
     )
 }

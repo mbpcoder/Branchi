@@ -3,14 +3,17 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../code/file_preview.dart' show isImagePath;
 import '../l10n/app_locale.dart';
 import '../theme/app_theme.dart';
-import 'changes/code_width.dart';
+import 'changes/diff_view_options.dart';
 import 'changes/image_diff_view.dart';
+import 'changes/unified_diff_view.dart';
 import 'commit_list.dart' show formatCommitDate;
 import 'image_diff.dart';
 import 'models.dart';
 import 'path_tree.dart';
+import 'signature_status.dart';
 
 /// Changed-file rows shown before the file list scrolls.
 const int _maxVisibleFileRows = 6;
@@ -39,7 +42,11 @@ class CommitDetail extends StatelessWidget {
     this.subheader,
     this.loadImages,
     this.loadPatch,
+    this.loadSignature,
   });
+
+  /// Checks the signature of a signed commit; null doesn't show it.
+  final Future<CommitSignature?> Function(CommitEntry commit)? loadSignature;
 
   /// Loads both sides of a changed image; null shows its patch instead.
   final Future<ImageDiff> Function(DiffFileEntry file)? loadImages;
@@ -128,6 +135,8 @@ class CommitDetail extends StatelessWidget {
             onOpen: onOpenFile,
             onAsTreeChanged: onFilesAsTreeChanged,
             onShowHistory: onShowHistory,
+            isTextDiff:
+                loadImages == null || !isImagePath(selectedFile.path),
           ),
           Expanded(
             child: Padding(
@@ -160,7 +169,7 @@ class CommitDetail extends StatelessWidget {
         if (header != null)
           header!
         else if (commits.length == 1)
-          _CommitHeader(commit: commits.single)
+          _CommitHeader(commit: commits.single, loadSignature: loadSignature)
         else
           _RangeHeader(commits: commits),
         ?subheader,
@@ -180,9 +189,10 @@ class CommitDetail extends StatelessWidget {
 }
 
 class _CommitHeader extends StatelessWidget {
-  const _CommitHeader({required this.commit});
+  const _CommitHeader({required this.commit, required this.loadSignature});
 
   final CommitEntry commit;
+  final Future<CommitSignature?> Function(CommitEntry commit)? loadSignature;
 
   @override
   Widget build(BuildContext context) {
@@ -216,6 +226,12 @@ class _CommitHeader extends StatelessWidget {
               _CopyableHash(commit: commit),
             ],
           ),
+          if (loadSignature case final load? when commit.signed)
+            // Of this commit only: one for another is dropped with its state.
+            SignatureStatus(
+              key: ValueKey(commit.id),
+              load: () => load(commit),
+            ),
         ],
       ),
     );
@@ -345,6 +361,7 @@ class _FileList extends StatefulWidget {
     required this.onOpen,
     required this.onAsTreeChanged,
     required this.onShowHistory,
+    required this.isTextDiff,
   });
 
   final List<DiffFileEntry> files;
@@ -354,6 +371,9 @@ class _FileList extends StatefulWidget {
   final ValueChanged<String> onOpen;
   final ValueChanged<bool>? onAsTreeChanged;
   final ValueChanged<String>? onShowHistory;
+
+  /// Whether the selected file's diff has lines to lay out.
+  final bool isTextDiff;
 
   @override
   State<_FileList> createState() => _FileListState();
@@ -420,6 +440,7 @@ class _FileListState extends State<_FileList> {
                   style: TextStyle(fontSize: 12, color: b.muted),
                 ),
                 const Spacer(),
+                if (widget.isTextDiff) const DiffViewToggles(),
                 if (widget.onAsTreeChanged != null) IconButton(
                   tooltip: widget.asTree
                       ? 'Show as flat list'
@@ -670,72 +691,6 @@ class _FileRowState extends State<_FileRow> {
   );
 }
 
-enum _LineKind { add, del, context, hunk, meta }
-
-class _DiffLine {
-  const _DiffLine(this.kind, this.number, this.text);
-
-  final _LineKind kind;
-  final int? number;
-  final String text;
-}
-
-/// Parses the unified patch text into displayable rows, dropping the file
-/// header (`diff --git`, `---`, `+++` …) and numbering each line by its
-/// position in the new file (or the old file, for deletions).
-List<_DiffLine> _parsePatch(String patch) {
-  final hunkHeader = RegExp(r'^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@');
-  final raw = patch.split('\n');
-  if (raw.isNotEmpty && raw.last.isEmpty) raw.removeLast();
-
-  final lines = <_DiffLine>[];
-  // The Rust core emits bare +/-/space lines without `@@` hunk headers;
-  // in that case every line is content and line numbers are unknown.
-  final hasHunks = raw.any(hunkHeader.hasMatch);
-  var inHunk = !hasHunks;
-  var oldNo = 0;
-  var newNo = 0;
-  for (final line in raw) {
-    final match = hunkHeader.firstMatch(line);
-    if (match != null) {
-      inHunk = true;
-      oldNo = int.parse(match.group(1)!);
-      newNo = int.parse(match.group(2)!);
-      lines.add(_DiffLine(_LineKind.hunk, null, line));
-      continue;
-    }
-    if (!inHunk) {
-      // File header lines, or a "Binary files … differ" notice.
-      if (line.startsWith('Binary files')) {
-        lines.add(_DiffLine(_LineKind.meta, null, line));
-      }
-      continue;
-    }
-    if (line.startsWith('+')) {
-      lines.add(
-        _DiffLine(_LineKind.add, hasHunks ? newNo++ : null, line.substring(1)),
-      );
-    } else if (line.startsWith('-')) {
-      lines.add(
-        _DiffLine(_LineKind.del, hasHunks ? oldNo++ : null, line.substring(1)),
-      );
-    } else if (line.startsWith(' ')) {
-      lines.add(
-        _DiffLine(
-          _LineKind.context,
-          hasHunks ? newNo : null,
-          line.substring(1),
-        ),
-      );
-      oldNo++;
-      newNo++;
-    } else if (line.isNotEmpty) {
-      lines.add(_DiffLine(_LineKind.meta, null, line));
-    }
-  }
-  return lines;
-}
-
 /// A patch that is loaded when it's shown.
 class _LoadedPatchView extends StatefulWidget {
   const _LoadedPatchView({required this.load});
@@ -785,138 +740,27 @@ class _PatchView extends StatefulWidget {
 }
 
 class _PatchViewState extends State<_PatchView> {
-  static const double _lineHeight = 22;
-  static const double _numberWidth = 44;
-  static const double _signWidth = 16;
-
-  final ScrollController _vertical = ScrollController();
-  final ScrollController _horizontal = ScrollController();
-  late List<_DiffLine> _lines;
-  late int _columns;
-
-  @override
-  void initState() {
-    super.initState();
-    _parse();
-  }
+  late ParsedDiff _diff = ParsedDiff.parse(widget.patch);
 
   @override
   void didUpdateWidget(covariant _PatchView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.patch != widget.patch) _parse();
-  }
-
-  void _parse() {
-    _lines = _parsePatch(widget.patch);
-    _columns = _lines.fold(0, (m, l) => math.max(m, codeColumns(l.text)));
-  }
-
-  @override
-  void dispose() {
-    _vertical.dispose();
-    _horizontal.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final b = context.branchi;
-    final codeStyle = b.mono(fontSize: 12, height: _lineHeight / 12);
-
-    if (_lines.isEmpty) {
-      return Align(
-        alignment: Alignment.topLeft,
-        child: Text('No textual changes', style: TextStyle(color: b.muted)),
-      );
+    if (oldWidget.patch != widget.patch) {
+      _diff = ParsedDiff.parse(widget.patch);
     }
-
-    final contentWidth = _numberWidth +
-        _signWidth +
-        _columns * codeCharWidth(context, codeStyle) +
-        24;
-
-    return Container(
-      decoration: BoxDecoration(
-        border: Border.fromBorderSide(b.hairline),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Directionality(
-        textDirection: TextDirection.ltr,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final width = math.max(constraints.maxWidth, contentWidth);
-            return Scrollbar(
-              controller: _horizontal,
-              child: Scrollbar(
-                controller: _vertical,
-                notificationPredicate: (n) => n.depth == 1,
-                child: SingleChildScrollView(
-                  controller: _horizontal,
-                  scrollDirection: Axis.horizontal,
-                  child: SizedBox(
-                    width: width,
-                    child: SelectionArea(
-                      child: ListView.builder(
-                        controller: _vertical,
-                        itemCount: _lines.length,
-                        itemExtent: _lineHeight,
-                        itemBuilder: (context, index) =>
-                            _buildLine(b, codeStyle, _lines[index]),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            );
-          },
-        ),
-      ),
-    );
   }
 
-  Widget _buildLine(BranchiColors b, TextStyle style, _DiffLine line) {
-    final (Color bg, Color color, String sign) = switch (line.kind) {
-      _LineKind.add => (b.addBg, b.add, '+'),
-      _LineKind.del => (b.delBg, b.del, '−'),
-      _LineKind.context => (Colors.transparent, b.fg, ''),
-      _LineKind.hunk => (b.hover, b.muted, ''),
-      _LineKind.meta => (Colors.transparent, b.muted, ''),
-    };
-    return ColoredBox(
-      color: bg,
-      child: Row(
-        children: [
-          SizedBox(
-            width: _numberWidth,
-            child: Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: SelectionContainer.disabled(
-                child: Text(
-                  line.number?.toString() ?? '',
-                  textAlign: TextAlign.right,
-                  style: style.copyWith(color: b.muted),
-                ),
-              ),
-            ),
-          ),
-          SizedBox(
-            width: _signWidth,
-            child: SelectionContainer.disabled(
-              child: Text(sign, style: style.copyWith(color: color)),
-            ),
-          ),
-          Expanded(
-            child: Text(
-              line.text.isEmpty ? ' ' : line.text,
-              maxLines: 1,
-              softWrap: false,
-              overflow: TextOverflow.clip,
-              style: style.copyWith(color: color),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  @override
+  Widget build(BuildContext context) => Container(
+    decoration: BoxDecoration(
+      border: Border.fromBorderSide(context.branchi.hairline),
+      borderRadius: BorderRadius.circular(8),
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: UnifiedDiffView(
+      diff: _diff,
+      framed: false,
+      padding: EdgeInsets.zero,
+    ),
+  );
 }

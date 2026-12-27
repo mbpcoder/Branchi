@@ -6,9 +6,11 @@
 //! splits its `libs/` core from its `flutter/` UI.
 
 pub mod checkout;
+pub mod commit_suggestions;
 pub mod content_search;
 pub mod credentials;
 pub mod db;
+pub mod discards;
 pub mod ffi;
 pub mod file_history;
 pub mod file_search;
@@ -19,15 +21,21 @@ pub mod history;
 pub mod hooks;
 pub mod image_diff;
 pub mod interactive_rebase;
+pub mod lfs;
 pub mod line_stage;
 pub mod logging;
 pub mod merge;
+pub mod patch_apply;
+pub mod patch_file;
+pub mod patch_save;
 pub mod rewrite;
+pub mod signing;
 mod socks;
 pub mod ssh;
 pub mod stash;
 pub mod submodules;
 pub mod tags;
+pub mod verify;
 pub mod worktree;
 
 pub fn welcome_message() -> String {

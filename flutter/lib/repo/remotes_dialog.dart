@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../l10n/app_locale.dart';
 import '../settings/settings_widgets.dart';
 import '../theme/app_theme.dart';
+import 'branch_pins.dart';
 import 'git_actions.dart';
 import 'models.dart';
 import 'repo_accounts_form.dart';
@@ -137,6 +138,7 @@ class _RemotesDialogState extends State<_RemotesDialog> {
       final renamed =
           await GitActions.renameRemote(widget.repoPath, existing.name, name);
       if (!renamed.isSuccess) return renamed;
+      await BranchPins.renameRemote(widget.repoPath, existing.name, name);
     }
     if (url == existing.url) return const GitActionResult.success();
     return GitActions.setRemoteUrl(widget.repoPath, name, url);

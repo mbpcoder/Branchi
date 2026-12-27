@@ -8,7 +8,7 @@ import 'package:path/path.dart' as p;
 /// Thrown by [GitFfi]'s JSON-returning calls (log/branches/commitDiff) when
 /// the underlying git operation fails.
 class GitFfiException implements Exception {
-  GitFfiException(this.message, {this.hook, this.rejected});
+  GitFfiException(this.message, {this.hook, this.rejected, this.signing});
 
   final String message;
 
@@ -17,6 +17,9 @@ class GitFfiException implements Exception {
 
   /// Set for a push that the server's branch is in the way of.
   final PushRejected? rejected;
+
+  /// Set when a commit or tag couldn't be signed.
+  final SigningFailure? signing;
 
   @override
   String toString() => message;
@@ -36,6 +39,21 @@ class HookFailure {
 
   final String name;
   final String output;
+}
+
+/// Why a commit or tag couldn't be signed.
+class SigningFailure {
+  const SigningFailure({required this.output, this.rebaseStopped = false});
+
+  SigningFailure.fromJson(Map<String, dynamic> json)
+      : output = json['output'] as String,
+        rebaseStopped = json['rebase_stopped'] as bool;
+
+  final String output;
+
+  /// A rebase went on until there: it is to be continued, without a message,
+  /// instead of doing the same again.
+  final bool rebaseStopped;
 }
 
 typedef _InitLoggingNative = Void Function();
@@ -242,15 +260,6 @@ typedef _UnstageDart = Pointer<Utf8> Function(
   Pointer<Utf8> filePath,
 );
 
-typedef _RevertFileNative = Pointer<Utf8> Function(
-  Pointer<Utf8> path,
-  Pointer<Utf8> filePath,
-);
-typedef _RevertFileDart = Pointer<Utf8> Function(
-  Pointer<Utf8> path,
-  Pointer<Utf8> filePath,
-);
-
 typedef _WorkingDiffNative = Pointer<Utf8> Function(
   Pointer<Utf8> path,
   Pointer<Utf8> filePath,
@@ -391,13 +400,26 @@ class GitFfi {
         _unstage = lib.lookupFunction<_UnstageNative, _UnstageDart>(
           'branchi_unstage',
         ),
-        _revertFile =
-            lib.lookupFunction<_RevertFileNative, _RevertFileDart>(
-          'branchi_revert_file',
-        ),
-        _discardFiles =
-            lib.lookupFunction<_RevertFileNative, _RevertFileDart>(
+        _discardFiles = lib.lookupFunction<_Strings2, _Strings2>(
           'branchi_discard_files',
+        ),
+        _discards = lib.lookupFunction<_Strings1, _Strings1>(
+          'branchi_discards',
+        ),
+        _discardDiff = lib.lookupFunction<_Strings2, _Strings2>(
+          'branchi_discard_diff',
+        ),
+        _discardFilePatch = lib.lookupFunction<_Strings3, _Strings3>(
+          'branchi_discard_file_patch',
+        ),
+        _restoreDiscard = lib.lookupFunction<_Strings3FlagNative, _Strings3Flag>(
+          'branchi_restore_discard',
+        ),
+        _deleteDiscard = lib.lookupFunction<_Strings2, _Strings2>(
+          'branchi_delete_discard',
+        ),
+        _deleteOldDiscards = lib.lookupFunction<_Strings1, _Strings1>(
+          'branchi_delete_old_discards',
         ),
         _stashes = lib.lookupFunction<_Strings1, _Strings1>(
           'branchi_stashes',
@@ -457,6 +479,21 @@ class GitFfi {
         ),
         _deleteHook = lib.lookupFunction<_Strings2, _Strings2>(
           'branchi_delete_hook',
+        ),
+        _lfsState = lib.lookupFunction<_Strings1, _Strings1>(
+          'branchi_lfs_state',
+        ),
+        _lfsPatterns = lib.lookupFunction<_Strings1, _Strings1>(
+          'branchi_lfs_patterns',
+        ),
+        _lfsTrack = lib.lookupFunction<_Strings2FlagNative, _Strings2Flag>(
+          'branchi_lfs_track',
+        ),
+        _lfsUntrack = lib.lookupFunction<_Strings3, _Strings3>(
+          'branchi_lfs_untrack',
+        ),
+        _lfsDownload = lib.lookupFunction<_Strings1, _Strings1>(
+          'branchi_lfs_download',
         ),
         _submodules = lib.lookupFunction<_Strings1, _Strings1>(
           'branchi_submodules',
@@ -577,6 +614,12 @@ class GitFfi {
             lib.lookupFunction<_Str2, _Str2>('branchi_rebase_range'),
         _interactiveRebase =
             lib.lookupFunction<_Str2, _Str2>('branchi_interactive_rebase'),
+        _saveCommitsAsPatch = lib
+            .lookupFunction<_Str2, _Str2>('branchi_save_commits_as_patch'),
+        _saveChangesAsPatch = lib
+            .lookupFunction<_Str2, _Str2>('branchi_save_changes_as_patch'),
+        _patchInfo = lib.lookupFunction<_Str1, _Str1>('branchi_patch_info'),
+        _applyPatch = lib.lookupFunction<_Str2, _Str2>('branchi_apply_patch'),
         _fileHistory =
             lib.lookupFunction<_Str2, _Str2>('branchi_file_history'),
         _fileCommitDiff =
@@ -586,6 +629,8 @@ class GitFfi {
         _imageDiff = lib.lookupFunction<_Str2, _Str2>('branchi_image_diff'),
         _logPage = lib.lookupFunction<_Str2, _Str2>('branchi_log_page'),
         _lastCommit = lib.lookupFunction<_Str1, _Str1>('branchi_last_commit'),
+        _commitSuggestions =
+            lib.lookupFunction<_Str1, _Str1>('branchi_commit_suggestions'),
         _amend = lib.lookupFunction<_Str2, _Str2>('branchi_amend'),
         _undoCommit = lib.lookupFunction<_Str2, _Str2>('branchi_undo_commit'),
         _revertCommit = lib.lookupFunction<_Str2, _Str2>('branchi_revert_commit'),
@@ -599,6 +644,16 @@ class GitFfi {
             lib.lookupFunction<_Str1, _Str1>('branchi_detached_head'),
         _tags = lib.lookupFunction<_Str1, _Str1>('branchi_tags'),
         _createTag = lib.lookupFunction<_Str4, _Str4>('branchi_create_tag'),
+        _skipSigning = lib.lookupFunction<Void Function(Bool), void Function(bool)>(
+            'branchi_skip_signing'),
+        _globalSigningGet = lib.lookupFunction<_GlobalConfigGetNative,
+            _GlobalConfigGetDart>('branchi_global_signing_get'),
+        _globalSigningSet =
+            lib.lookupFunction<_Str1, _Str1>('branchi_global_signing_set'),
+        _gpgKeys = lib.lookupFunction<_GlobalConfigGetNative,
+            _GlobalConfigGetDart>('branchi_gpg_keys'),
+        _commitSignature =
+            lib.lookupFunction<_Str2, _Str2>('branchi_commit_signature'),
         _deleteTag = lib.lookupFunction<_Str3, _Str3>('branchi_delete_tag'),
         _pushTag = lib.lookupFunction<_Strings3FlagNative, _Strings3Flag>(
           'branchi_push_tag',
@@ -657,8 +712,13 @@ class GitFfi {
   final _StatusDart _status;
   final _StageDart _stage;
   final _UnstageDart _unstage;
-  final _RevertFileDart _revertFile;
-  final _RevertFileDart _discardFiles;
+  final _Strings2 _discardFiles;
+  final _Strings1 _discards;
+  final _Strings2 _discardDiff;
+  final _Strings3 _discardFilePatch;
+  final _Strings3Flag _restoreDiscard;
+  final _Strings2 _deleteDiscard;
+  final _Strings1 _deleteOldDiscards;
   final _Strings1 _stashes;
   final _Strings2 _stashFiles;
   final _Strings2 _stashSave;
@@ -679,6 +739,11 @@ class GitFfi {
   final _Strings3 _saveHook;
   final _Strings2Flag _enableHook;
   final _Strings2 _deleteHook;
+  final _Strings1 _lfsState;
+  final _Strings1 _lfsPatterns;
+  final _Strings2Flag _lfsTrack;
+  final _Strings3 _lfsUntrack;
+  final _Strings1 _lfsDownload;
   final _Strings1 _submodules;
   final _Strings2 _updateSubmodules;
   final _Strings4 _addSubmodule;
@@ -728,6 +793,7 @@ class GitFfi {
   final _Str2 _imageDiff;
   final _Str2 _logPage;
   final _Str1 _lastCommit;
+  final _Str1 _commitSuggestions;
   final _Str2 _amend;
   final _Str2 _undoCommit;
   final _Str2 _revertCommit;
@@ -738,6 +804,11 @@ class GitFfi {
   final _Str1 _detachedHead;
   final _Str1 _tags;
   final _Str4 _createTag;
+  final void Function(bool) _skipSigning;
+  final _GlobalConfigGetDart _globalSigningGet;
+  final _Str1 _globalSigningSet;
+  final _GlobalConfigGetDart _gpgKeys;
+  final _Str2 _commitSignature;
   final _Str3 _deleteTag;
   final _Strings3Flag _pushTag;
   final _Str2 _mergePreview;
@@ -751,6 +822,10 @@ class GitFfi {
   final _Str1 _skipRebase;
   final _Str2 _rebaseRange;
   final _Str2 _interactiveRebase;
+  final _Str2 _saveCommitsAsPatch;
+  final _Str2 _saveChangesAsPatch;
+  final _Str1 _patchInfo;
+  final _Str2 _applyPatch;
 
   /// Rebases the current branch onto [onto]; returns the decoded outcome.
   Map<String, dynamic> rebase(String path, String onto) =>
@@ -790,6 +865,31 @@ class GitFfi {
       _withStrings(
         [path, plan],
         (p) => _consumeJsonMap(_interactiveRebase(p[0], p[1])),
+      );
+
+  /// Writes commits to a patch file, as [options] says in JSON.
+  Map<String, dynamic> saveCommitsAsPatch(String path, String options) =>
+      _withStrings(
+        [path, options],
+        (p) => _consumeJsonMap(_saveCommitsAsPatch(p[0], p[1])),
+      );
+
+  /// Writes uncommitted changes to a patch file, as [options] says in JSON.
+  void saveChangesAsPatch(String path, String options) => _withStrings(
+        [path, options],
+        (p) => _consumeJson(_saveChangesAsPatch(p[0], p[1])),
+      );
+
+  /// What is in patch file [file].
+  Map<String, dynamic> patchInfo(String file) =>
+      _withStrings([file], (p) => _consumeJsonMap(_patchInfo(p[0])));
+
+  /// Applies a patch file, as [options] says in JSON; returns the decoded
+  /// outcome.
+  Map<String, dynamic> applyPatch(String path, String options) =>
+      _withStrings(
+        [path, options],
+        (p) => _consumeJsonMap(_applyPatch(p[0], p[1])),
       );
 
   /// Runs [call] with [args] as native strings, freeing them afterwards.
@@ -1156,25 +1256,41 @@ class GitFfi {
     }
   }
 
-  /// Discards working-tree changes to [filePath]. Returns null on success,
-  /// or an error message on failure.
-  String? revertFile(String path, String filePath) {
-    final pathPtr = path.toNativeUtf8();
-    final filePathPtr = filePath.toNativeUtf8();
-    try {
-      return _consumeError(_revertFile(pathPtr, filePathPtr));
-    } finally {
-      malloc.free(pathPtr);
-      malloc.free(filePathPtr);
-    }
-  }
-
   /// Discards working-tree changes to several files; [pathsJson] is a JSON
-  /// array. Returns null on success, or an error message on failure.
+  /// array. Returns the discard's id, null if nothing changed. This and the
+  /// calls about discards below throw a [GitFfiException] on failure.
   String? discardFiles(String path, String pathsJson) => _withStrings(
         [path, pathsJson],
-        (p) => _consumeError(_discardFiles(p[0], p[1])),
+        (p) => _consumeJson(_discardFiles(p[0], p[1])) as String?,
       );
+
+  List<dynamic> discards(String path) =>
+      _withStrings([path], (p) => _consumeJsonList(_discards(p[0])));
+
+  List<dynamic> discardDiff(String path, String id) => _withStrings(
+      [path, id], (p) => _consumeJsonList(_discardDiff(p[0], p[1])));
+
+  String discardFilePatch(String path, String id, String file) => _withStrings(
+      [path, id, file],
+      (p) => _consumeJsonString(_discardFilePatch(p[0], p[1], p[2])));
+
+  /// [filesJson] is a JSON array, or `null` for all files.
+  Map<String, dynamic> restoreDiscard(
+    String path,
+    String id,
+    String filesJson,
+    bool overwrite,
+  ) =>
+      _withStrings(
+        [path, id, filesJson],
+        (p) => _consumeJsonMap(_restoreDiscard(p[0], p[1], p[2], overwrite)),
+      );
+
+  void deleteDiscard(String path, String id) =>
+      _withStrings([path, id], (p) => _orThrow(_deleteDiscard(p[0], p[1])));
+
+  void deleteOldDiscards(String path) =>
+      _withStrings([path], (p) => _orThrow(_deleteOldDiscards(p[0])));
 
   /// Every stash, newest first. This and the calls below throw a
   /// [GitFfiException] on failure unless they return an error message.
@@ -1327,6 +1443,26 @@ class GitFfi {
   String? deleteHook(String path, String name) =>
       _withStrings([path, name], (p) => _consumeError(_deleteHook(p[0], p[1])));
 
+  Map<String, dynamic> lfsState(String path) =>
+      _withStrings([path], (p) => _consumeJsonMap(_lfsState(p[0])));
+
+  List<dynamic> lfsPatterns(String path) =>
+      _withStrings([path], (p) => _consumeJsonList(_lfsPatterns(p[0])));
+
+  /// Null on success, else the error, like the next ones.
+  String? lfsTrack(String path, String pattern, bool exact) => _withStrings(
+        [path, pattern],
+        (p) => _consumeError(_lfsTrack(p[0], p[1], exact)),
+      );
+
+  String? lfsUntrack(String path, String pattern, String file) => _withStrings(
+        [path, pattern, file],
+        (p) => _consumeError(_lfsUntrack(p[0], p[1], p[2])),
+      );
+
+  String? lfsDownload(String path) =>
+      _withStrings([path], (p) => _consumeError(_lfsDownload(p[0])));
+
   List<dynamic> submodules(String path) =>
       _withStrings([path], (p) => _consumeJsonList(_submodules(p[0])));
 
@@ -1411,6 +1547,12 @@ class GitFfi {
         (p) => _consumeJson(_lastCommit(p[0])) as Map<String, dynamic>?,
       );
 
+  /// People and scopes to pick from while writing a commit message.
+  Map<String, dynamic> commitSuggestions(String path) => _withStrings(
+        [path],
+        (p) => _consumeJsonMap(_commitSuggestions(p[0])),
+      );
+
   /// Returns the new commit's id.
   String amend(String path, String options) =>
       _withStrings([path, options], (p) => _consumeJsonString(_amend(p[0], p[1])));
@@ -1450,10 +1592,10 @@ class GitFfi {
   List<dynamic> tags(String path) =>
       _withStrings([path], (p) => _consumeJsonList(_tags(p[0])));
 
-  String? createTag(String path, String name, String commitId, String message) =>
+  void createTag(String path, String name, String commitId, String message) =>
       _withStrings(
         [path, name, commitId, message],
-        (p) => _consumeError(_createTag(p[0], p[1], p[2], p[3])),
+        (p) => _consumeJson(_createTag(p[0], p[1], p[2], p[3])),
       );
 
   /// Deletes tag [name] here, or on [remote] when given.
@@ -1711,6 +1853,41 @@ class GitFfi {
         (p) => _consumeError(_repoSshKeySet(p[0], p[1])),
       );
 
+  /// Runs [call], which must not be async, leaving the commits and tags it
+  /// makes unsigned with [skip].
+  T withoutSigning<T>(bool skip, T Function() call) {
+    if (!skip) return call();
+    // Set for the thread, which stays the same until this returns.
+    _skipSigning(true);
+    try {
+      return call();
+    } finally {
+      _skipSigning(false);
+    }
+  }
+
+  /// Signing in git's global config, as a raw decoded JSON map. Throws a
+  /// [GitFfiException] on failure.
+  Map<String, dynamic> globalSigningGet() =>
+      _consumeJsonMap(_globalSigningGet());
+
+  /// Changes what [globalSigningGet] returns; [settings] is JSON of the same
+  /// shape. Returns null on success, or an error message on failure.
+  String? globalSigningSet(String settings) =>
+      _withStrings([settings], (p) => _consumeError(_globalSigningSet(p[0])));
+
+  /// The GPG keys to sign with, as raw decoded JSON. Throws a
+  /// [GitFfiException] on failure.
+  List<dynamic> gpgKeys() => _consumeJsonList(_gpgKeys());
+
+  /// Checks the signature of commit [id], as raw decoded JSON; null without
+  /// one. Can take some seconds. Throws a [GitFfiException] on failure.
+  Map<String, dynamic>? commitSignature(String path, String id) => _withStrings(
+        [path, id],
+        (p) =>
+            _consumeJson(_commitSignature(p[0], p[1])) as Map<String, dynamic>?,
+      );
+
   /// The proxy from git's global config, as a raw decoded JSON map (`url`
   /// is null when there is none). Throws a [GitFfiException] on failure.
   Map<String, dynamic> globalProxyGet() => _consumeJsonMap(_globalProxyGet());
@@ -1738,9 +1915,11 @@ class GitFfi {
   /// The exception for an `{"error": ..., "hook": ...}` response.
   static GitFfiException _exception(Map<String, dynamic> response) {
     final hook = response['hook'] as Map<String, dynamic>?;
+    final signing = response['signing'] as Map<String, dynamic>?;
     return GitFfiException(
       response['error'] as String,
       hook: hook == null ? null : HookFailure.fromJson(hook),
+      signing: signing == null ? null : SigningFailure.fromJson(signing),
       rejected: switch (response['rejected']) {
         'fetch_first' => PushRejected.fetchFirst,
         'diverged' => PushRejected.diverged,

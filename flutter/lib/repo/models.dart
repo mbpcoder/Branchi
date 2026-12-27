@@ -31,6 +31,7 @@ class CommitEntry {
     required this.email,
     required this.time,
     required this.parentIds,
+    this.signed = false,
   });
 
   factory CommitEntry.fromJson(Map<String, dynamic> json) {
@@ -41,6 +42,7 @@ class CommitEntry {
       email: json['email'] as String,
       time: DateTime.parse(json['time'] as String),
       parentIds: (json['parent_ids'] as List).cast<String>(),
+      signed: json['signed'] as bool? ?? false,
     );
   }
 
@@ -50,6 +52,9 @@ class CommitEntry {
   final String email;
   final DateTime time;
   final List<String> parentIds;
+
+  /// Only that it has a signature, not that it is good.
+  final bool signed;
 
   bool get isMergeCommit => parentIds.length > 1;
 
@@ -429,6 +434,58 @@ class SshKey {
   final String publicKey;
 
   String get name => path.substring(path.lastIndexOf('/') + 1);
+}
+
+/// A GPG key to sign with, as in the core's `GpgKey`.
+class GpgKey {
+  const GpgKey({required this.id, required this.user});
+
+  factory GpgKey.fromJson(Map<String, dynamic> json) =>
+      GpgKey(id: json['id'] as String, user: json['user'] as String);
+
+  /// Its fingerprint.
+  final String id;
+
+  /// Usually `Name <email>`.
+  final String user;
+}
+
+/// How commits and tags are signed, as in the core's `SigningSettings`.
+class SigningSettings {
+  const SigningSettings({
+    required this.commits,
+    required this.tags,
+    required this.format,
+    required this.key,
+  });
+
+  factory SigningSettings.fromJson(Map<String, dynamic> json) =>
+      SigningSettings(
+        commits: json['commits'] as bool,
+        tags: json['tags'] as bool,
+        format: json['format'] as String,
+        key: json['key'] as String?,
+      );
+
+  static const openpgp = 'openpgp';
+  static const ssh = 'ssh';
+
+  final bool commits;
+  final bool tags;
+
+  /// [openpgp], [ssh], or something Branchi can't sign with.
+  final String format;
+
+  /// For GPG an id, or null for the key of the commit's email; for SSH a
+  /// file.
+  final String? key;
+
+  Map<String, dynamic> toJson() => {
+    'commits': commits,
+    'tags': tags,
+    'format': format,
+    'key': key,
+  };
 }
 
 /// A host with a key of its own, as in the core's `HostKey`.

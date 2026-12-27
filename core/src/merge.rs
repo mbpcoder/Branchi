@@ -3,11 +3,12 @@
 //! resolving or aborting it.
 
 use anyhow::{bail, Context, Result};
-use chrono::{DateTime, Utc};
 use serde::Serialize;
 
+use crate::discards::Cause;
 use crate::git::{CommitInfo, GitRepo};
 use crate::hooks::HookFailed;
+use crate::signing::SigningFailed;
 
 /// How [`GitRepo::merge`] combines the branches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +82,10 @@ pub enum MergeKind {
     Rebase,
     Revert,
     CherryPick,
+    /// A patch applied as uncommitted changes.
+    Patch,
+    /// Patches applied as commits, like `git am`.
+    PatchCommits,
 }
 
 /// A merge that stopped on conflicts and waits to be finished or aborted.
@@ -92,6 +97,7 @@ pub struct MergeState {
     pub conflicts: Vec<String>,
     /// For a rebase: the branch being rebased, what it's rebased onto, and
     /// which of its commits is being replayed (1-based) out of how many.
+    /// Patches have the numbers too.
     pub branch: Option<String>,
     pub onto: Option<String>,
     pub step: usize,
@@ -99,6 +105,8 @@ pub struct MergeState {
     pub interactive: bool,
     /// An interactive rebase stopped so the last commit can be amended.
     pub editing: bool,
+    /// A patch that isn't in the files, as it didn't fit or wasn't signed.
+    pub unapplied: bool,
 }
 
 const SQUASH_MSG: &str = "SQUASH_MSG";
@@ -140,19 +148,7 @@ impl GitRepo {
         let incoming = ids
             .iter()
             .take(PREVIEW_LIMIT)
-            .map(|id| -> Result<CommitInfo> {
-                let commit = self.repo.find_commit(*id)?;
-                let author = commit.author();
-                Ok(CommitInfo {
-                    id: id.to_string(),
-                    summary: commit.summary().unwrap_or_default().to_string(),
-                    author: author.name().unwrap_or_default().to_string(),
-                    email: author.email().unwrap_or_default().to_string(),
-                    time: DateTime::<Utc>::from_timestamp(commit.time().seconds(), 0)
-                        .unwrap_or_default(),
-                    parent_ids: commit.parent_ids().map(|p| p.to_string()).collect(),
-                })
-            })
+            .map(|id| Ok(CommitInfo::of(&self.repo.find_commit(*id)?)))
             .collect::<Result<Vec<_>>>()?;
 
         let mut walk = self.repo.revwalk()?;
@@ -190,7 +186,7 @@ impl GitRepo {
     /// Merges branch `source` (local or remote) into the current branch.
     /// With conflicts, the merge is left in progress (see
     /// [`merge_state`](Self::merge_state)) and finished by committing. When
-    /// a commit hook refuses it, the merge is undone.
+    /// a commit hook refuses it or it can't be signed, the merge is undone.
     pub fn merge(&self, source: &str, mode: MergeMode, message: &str) -> Result<MergeOutcome> {
         if self.merge_state()?.is_some() {
             bail!("A merge is already in progress. Finish or abort it first.");
@@ -259,9 +255,9 @@ impl GitRepo {
             "pre-merge-commit"
         };
         let id = match self.commit_index(message, Some(first_hook)) {
-            Err(e) if e.is::<HookFailed>() => {
+            Err(e) if e.is::<HookFailed>() || e.is::<SigningFailed>() => {
                 // The files had no changes of their own before.
-                self.abort_merge()?;
+                self.go_back()?;
                 return Err(e);
             }
             result => result?,
@@ -276,6 +272,9 @@ impl GitRepo {
     /// The merge waiting to be finished, if any.
     pub fn merge_state(&self) -> Result<Option<MergeState>> {
         if let Some(state) = self.rebase_state()? {
+            return Ok(Some(state));
+        }
+        if let Some(state) = self.patch_state()? {
             return Ok(Some(state));
         }
         let dir = self.repo.path();
@@ -305,6 +304,7 @@ impl GitRepo {
             total: 0,
             interactive: false,
             editing: false,
+            unapplied: false,
         }))
     }
 
@@ -326,7 +326,7 @@ impl GitRepo {
     }
 
     /// The commit named on the first line of `.git/<name>`.
-    fn commit_in_file(&self, name: &str) -> Result<Option<git2::Commit<'_>>> {
+    pub(crate) fn commit_in_file(&self, name: &str) -> Result<Option<git2::Commit<'_>>> {
         let text = std::fs::read_to_string(self.repo.path().join(name)).unwrap_or_default();
         let found = text
             .lines()
@@ -349,6 +349,7 @@ impl GitRepo {
         ) {
             self.repo.cleanup_state()?;
         }
+        self.forget_patched_files()?;
         let squash = self.repo.path().join(SQUASH_MSG);
         if squash.exists() {
             std::fs::remove_file(squash)?;
@@ -357,8 +358,15 @@ impl GitRepo {
     }
 
     /// Cancels an in-progress merge, putting the branch and files back as
-    /// they were before it started.
+    /// they were before it started. What was done since then is kept as a
+    /// discard.
     pub fn abort_merge(&self) -> Result<()> {
+        let work = self.work_in_progress()?;
+        self.saving(Cause::Abort, &work, || self.go_back())?;
+        Ok(())
+    }
+
+    fn go_back(&self) -> Result<()> {
         if self.is_rebasing() {
             return self.abort_rebase();
         }
@@ -366,6 +374,9 @@ impl GitRepo {
             None => bail!("No merge in progress."),
             Some(state) if matches!(state.kind, MergeKind::Revert | MergeKind::CherryPick) => {
                 return self.abort_apply();
+            }
+            Some(state) if matches!(state.kind, MergeKind::Patch | MergeKind::PatchCommits) => {
+                return self.abort_patch();
             }
             Some(_) => {}
         }
@@ -377,8 +388,19 @@ impl GitRepo {
 
     /// Resolves the conflict in `path` by taking one side whole: `ours`
     /// (the current branch) or `theirs` (the merged branch). A side that
-    /// deleted the file deletes it.
+    /// deleted the file deletes it. Edits made to the file are kept as a
+    /// discard.
     pub fn resolve_conflict(&self, path: &str, side: &str) -> Result<()> {
+        let edited = if self.is_untouched_conflict(path)? {
+            Vec::new()
+        } else {
+            vec![path.to_string()]
+        };
+        self.saving(Cause::Resolve, &edited, || self.take_side(path, side))?;
+        Ok(())
+    }
+
+    fn take_side(&self, path: &str, side: &str) -> Result<()> {
         let mut index = self.repo.index()?;
         let conflict = index
             .conflicts()?
@@ -403,7 +425,10 @@ impl GitRepo {
                 if let Some(parent) = file.parent() {
                     std::fs::create_dir_all(parent)?;
                 }
-                std::fs::write(&file, blob.content())?;
+                let content = crate::lfs::Pointer::parse(blob.content())
+                    .and_then(|pointer| self.lfs_content(&pointer, u64::MAX));
+                std::fs::write(&file, content.as_deref().unwrap_or(blob.content()))?;
+                let _storing = crate::lfs::storing();
                 index.add_path(std::path::Path::new(path))?;
             }
             None => {
@@ -453,12 +478,24 @@ impl GitRepo {
             .repo
             .rebase(None, Some(&upstream), None, None)
             .with_context(|| format!("failed to start rebasing onto {onto}"))?;
-        self.run_rebase(&mut rebase, None)
+        let result = self.run_rebase(&mut rebase, None);
+        if matches!(&result, Err(e) if e.is::<SigningFailed>()) {
+            rebase.abort()?;
+        }
+        result
     }
 
     /// Continues a rebase stopped on conflicts: commits the resolved commit
     /// (with `message`, or its original message) and replays the rest.
+    /// The same for patches being applied; those that aren't commits are just
+    /// kept.
     pub fn continue_rebase(&self, message: Option<&str>) -> Result<MergeOutcome> {
+        if self.is_applying_commits() {
+            return self.continue_patches(message);
+        }
+        if self.is_patching_files() {
+            return self.keep_patched_files();
+        }
         if self.is_rebasing_interactively() {
             return self.continue_interactive_rebase(message);
         }
@@ -473,10 +510,21 @@ impl GitRepo {
             self.commit_rebase_step(&mut rebase, message)?;
         }
         self.run_rebase(&mut rebase, None)
+            .map_err(SigningFailed::in_rebase)
     }
 
     /// Drops the commit the rebase stopped on and goes on with the rest.
+    /// What was done to resolve it is kept as a discard.
     pub fn skip_rebase_commit(&self) -> Result<MergeOutcome> {
+        let work = self.work_in_progress()?;
+        let (outcome, _) = self.saving(Cause::Abort, &work, || self.skip_commit())?;
+        Ok(outcome)
+    }
+
+    fn skip_commit(&self) -> Result<MergeOutcome> {
+        if self.is_applying_commits() {
+            return self.skip_patch();
+        }
         if self.is_rebasing_interactively() {
             return self.skip_interactive_rebase_commit();
         }
@@ -495,6 +543,7 @@ impl GitRepo {
             Some(git2::build::CheckoutBuilder::new().force()),
         )?;
         self.run_rebase(&mut rebase, None)
+            .map_err(SigningFailed::in_rebase)
     }
 
     fn abort_rebase(&self) -> Result<()> {
@@ -518,12 +567,42 @@ impl GitRepo {
             .repo
             .signature()
             .context("no user.name/user.email configured for this repository")?;
-        match rebase.commit(None, &committer, message) {
-            Ok(_) => Ok(()),
+        let signer = self.commit_signer()?;
+        let before = self.repo.head()?.peel_to_commit()?.id();
+        let id = match rebase.commit(None, &committer, message) {
+            Ok(id) => id,
             // The change is already on the new base: nothing to commit.
-            Err(e) if e.code() == git2::ErrorCode::Applied => Ok(()),
-            Err(e) => Err(e.into()),
+            Err(e) if e.code() == git2::ErrorCode::Applied => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        if signer.is_none() {
+            return Ok(());
         }
+        // libgit2 has moved HEAD to the unsigned commit already.
+        let signed = self.signed(signer.as_ref(), id);
+        self.replace_rewritten(id, signed.as_ref().ok().copied())?;
+        self.repo
+            .reference("HEAD", *signed.as_ref().unwrap_or(&before), true, "rebase")?;
+        signed.map(|_| ())
+    }
+
+    /// Puts `new` in place of commit `id` in libgit2's list of the commits a
+    /// rebase made, or takes it out.
+    fn replace_rewritten(&self, id: git2::Oid, new: Option<git2::Oid>) -> Result<()> {
+        let file = self.repo.path().join("rebase-merge").join("rewritten");
+        let Ok(list) = std::fs::read_to_string(&file) else {
+            return Ok(());
+        };
+        let mut changed = String::with_capacity(list.len());
+        for line in list.lines() {
+            match (line.strip_suffix(&id.to_string()), new) {
+                (Some(old), Some(new)) => changed += &format!("{old}{new}\n"),
+                (Some(_), None) => {}
+                (None, _) => changed += &format!("{line}\n"),
+            }
+        }
+        std::fs::write(file, changed)?;
+        Ok(())
     }
 
     /// Applies the remaining operations, committing each; stops on
@@ -596,6 +675,7 @@ impl GitRepo {
             total,
             interactive: false,
             editing: false,
+            unapplied: false,
         }))
     }
 

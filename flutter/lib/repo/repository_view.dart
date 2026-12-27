@@ -20,13 +20,22 @@ import 'image_diff.dart';
 import 'git_ffi.dart';
 import 'hooks/hook_failure.dart';
 import 'interactive_rebase.dart';
+import 'lfs/lfs_banner.dart';
+import 'lfs/lfs_dialog.dart';
 import 'merge.dart';
+import 'changes/commit_helpers.dart';
 import 'changes/commit_selection.dart';
 import 'changes/discard_dialog.dart';
+import 'discards/discards.dart';
+import 'discards/discards_view.dart';
+import 'discards/restore_discard.dart';
 import 'models.dart';
 import 'panel_layout_store.dart';
+import 'patches/apply_patch_dialog.dart';
+import 'patches/patches.dart';
 import 'repo_controller.dart';
 import 'confirm_dialog.dart';
+import 'signature_status.dart';
 import 'stash/stash.dart';
 import 'stash/stash_dialog.dart';
 import 'stash/stash_view.dart';
@@ -144,6 +153,12 @@ class RepositoryViewState extends State<RepositoryView> {
   bool _showStashes = false;
   bool _isStashBusy = false;
 
+  /// Whether Changes shows the recent discards instead.
+  bool _showDiscards = false;
+
+  /// Bumped to load them anew.
+  int _discardsVersion = 0;
+
   double _sidebarWidth = _defaultSidebarWidth;
   double _commitListWidth = _defaultCommitListWidth;
 
@@ -161,6 +176,7 @@ class RepositoryViewState extends State<RepositoryView> {
     super.initState();
     _attachController();
     _loadRepository();
+    unawaited(DiscardActions.deleteOld(widget.path));
     _loadPanelLayout();
   }
 
@@ -184,7 +200,9 @@ class RepositoryViewState extends State<RepositoryView> {
       _ignored = const [];
       _stashes = const [];
       _showStashes = false;
+      _showDiscards = false;
       _loadRepository();
+      unawaited(DiscardActions.deleteOld(widget.path));
     }
   }
 
@@ -554,6 +572,15 @@ class RepositoryViewState extends State<RepositoryView> {
             child: Text(translate('irebase_menu')),
           ),
         PopupMenuItem(value: 'tag', child: Text(translate('commit_new_tag'))),
+        // A merge has no patch.
+        if (selected.any((c) => !c.isMergeCommit))
+          PopupMenuItem(
+            value: 'patch',
+            child: Text(selected.length == 1
+                ? translate('patch_save')
+                : translate('patch_save_count')
+                    .replaceAll('{count}', '${selected.length}')),
+          ),
         if (history != null)
           PopupMenuItem(
             value: 'whole',
@@ -570,12 +597,20 @@ class RepositoryViewState extends State<RepositoryView> {
         await _undoCommit(last!);
       case 'revert':
         await _applyCommit(
-          () => CommitActions.revert(widget.path, commit),
+          (failed) => CommitActions.revert(
+            widget.path,
+            commit,
+            unsigned: failed != null,
+          ),
           done: translate('commit_reverted'),
         );
       case 'cherry_pick':
         await _applyCommit(
-          () => CommitActions.cherryPick(widget.path, commit),
+          (failed) => CommitActions.cherryPick(
+            widget.path,
+            commit,
+            unsigned: failed != null,
+          ),
           done: translate('commit_cherry_picked')
               .replaceAll('{branch}', branch ?? 'HEAD'),
         );
@@ -590,6 +625,11 @@ class RepositoryViewState extends State<RepositoryView> {
         await _rebaseInteractively(commit);
       case 'tag':
         await _createTag(commit);
+      case 'patch':
+        await _savePatch(
+          patchNameOfCommits(widget.path, selected),
+          (file) => PatchActions.saveCommits(widget.path, selected, file),
+        );
       case 'whole':
         _closeFileHistory(select: commit);
     }
@@ -636,7 +676,7 @@ class RepositoryViewState extends State<RepositoryView> {
       outcome?.result == 'conflicts' || outcome?.result == 'stopped';
 
   void _openChanges() {
-    setState(() => _showStashes = false);
+    setState(() => _showStashes = _showDiscards = false);
     _setSection(RepoSection.changes);
   }
 
@@ -665,12 +705,12 @@ class RepositoryViewState extends State<RepositoryView> {
 
   /// Runs a revert or cherry-pick; conflicts are resolved in Changes.
   Future<void> _applyCommit(
-    Future<MergeOutcome> Function() run, {
+    Future<MergeOutcome> Function(SigningFailure? failed) run, {
     required String done,
   }) async {
     try {
-      final outcome = await run();
-      if (!mounted) return;
+      final outcome = await runSigned(context, run);
+      if (!mounted || outcome == null) return;
       if (outcome.result == 'conflicts') {
         _openChanges();
       } else {
@@ -687,15 +727,57 @@ class RepositoryViewState extends State<RepositoryView> {
   Future<void> _createTag(CommitEntry commit) async {
     final tag = await showNewTagDialog(context, commit);
     if (tag == null || !mounted) return;
-    final result = await TagActions.create(
-      widget.path,
-      tag.name,
-      commit.id,
-      tag.message,
+    final result = await runCommit(
+      context,
+      (_, unsigned) => TagActions.create(
+        widget.path,
+        tag.name,
+        commit.id,
+        tag.message,
+        unsigned: unsigned,
+      ),
     );
-    if (!mounted) return;
+    if (!mounted || result == null) return;
     if (!result.isSuccess) _showError(result.error!);
     await _loadRepository(showSpinner: false);
+  }
+
+  /// Asks where to save a patch called [name], and says how that went.
+  /// [save] returns how many commits had to be left out.
+  Future<void> _savePatch(
+    String name,
+    Future<int> Function(String file) save,
+  ) async {
+    final file = await PatchActions.pickTarget(name);
+    if (file == null) return;
+    String message;
+    try {
+      final leftOut = await save(file);
+      message = translate(leftOut == 0 ? 'patch_saved' : 'patch_saved_without')
+          .replaceAll('{count}', '$leftOut')
+          .replaceAll('{file}', p.basename(file));
+    } on GitFfiException catch (e) {
+      message = e.message;
+    }
+    if (!mounted) return;
+    _showError(message);
+    // It may have been saved in the repository.
+    await _loadStatus();
+  }
+
+  Future<void> _applyPatch() async {
+    final outcome = await pickAndApplyPatch(
+      context,
+      repo: widget.path,
+      branch: _controller.currentBranch,
+    );
+    if (!mounted || outcome == null) return;
+    if (!_isStopped(outcome)) {
+      _showError(translate(outcome.result == 'up_to_date'
+          ? 'commit_already_applied'
+          : 'patch_applied'));
+    }
+    await Future.wait([_loadStatus(), _loadRepository(showSpinner: false)]);
   }
 
   Future<bool> _amend(
@@ -703,19 +785,20 @@ class RepositoryViewState extends State<RepositoryView> {
     String message,
     CommitPaths paths,
   ) async {
-    final result = await runWithHooks(
+    final result = await runCommit(
       context,
-      (skipHooks) => CommitActions.amend(
+      (skipHooks, unsigned) => CommitActions.amend(
         widget.path,
         commit,
         message,
         paths,
         skipHooks: skipHooks,
+        unsigned: unsigned,
       ),
     );
     if (!mounted) return false;
     if (result == null) {
-      // A hook refused it, but may have changed files.
+      // A hook may have changed files.
       await _loadStatus();
       return false;
     }
@@ -861,48 +944,44 @@ class RepositoryViewState extends State<RepositoryView> {
     return result.isSuccess;
   }
 
-  Future<bool> _revertFile(StatusEntry entry) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Revert file?'),
-        content: Text(
-          'This discards uncommitted working-tree changes to '
-          '"${entry.path}". This cannot be undone.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Revert'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return false;
-
-    final result = await GitActions.revertFile(widget.path, entry.path);
-    if (!mounted) return false;
-    if (result.isSuccess) {
-      await _loadStatus();
-    } else {
-      _showError(result.error!);
-    }
-    return result.isSuccess;
-  }
-
   /// Discards the unstaged changes of [entries] in one go, after asking.
   Future<void> _discardFiles(List<StatusEntry> entries) async {
     final paths = await showDiscardDialog(context, entries);
     if (paths == null || !mounted) return;
-    final result = await GitActions.discardFiles(widget.path, paths);
+    final repo = widget.path;
+    final messenger = ScaffoldMessenger.of(context);
+    // Undo still works when another tab is opened meanwhile.
+    final root = Navigator.of(context).context;
+    try {
+      final id = await DiscardActions.discard(repo, paths);
+      if (id != null) {
+        showDiscarded(messenger, files: paths.length, onUndo: () async {
+          await restoreDiscard(root, repo, id);
+          if (!mounted) return;
+          setState(() => _discardsVersion++);
+          await _loadStatus();
+        });
+      }
+    } on GitFfiException catch (e) {
+      if (mounted) _showError(e.message);
+    }
     if (!mounted) return;
-    if (!result.isSuccess) _showError(result.error!);
     // Also after a failure, which may have discarded some of them.
     await _loadStatus();
+  }
+
+  Future<void> _restoreDiscard(DiscardEntry entry, List<String>? files) async {
+    final root = Navigator.of(context).context;
+    await restoreDiscard(root, widget.path, entry.id, files: files);
+    if (mounted) await _loadStatus();
+  }
+
+  Future<void> _deleteDiscard(DiscardEntry entry) async {
+    try {
+      await DiscardActions.delete(widget.path, entry.id);
+    } on GitFfiException catch (e) {
+      if (mounted) _showError(e.message);
+    }
   }
 
   /// Runs a stash action, one at a time, then reloads. True on success.
@@ -982,35 +1061,48 @@ class RepositoryViewState extends State<RepositoryView> {
   /// Continues (or with [skip], skips a commit of) a stopped rebase.
   Future<bool> _continueRebase(String? message, {bool skip = false}) async {
     try {
-      final outcome = skip
-          ? await MergeActions.skipRebaseCommit(widget.path)
-          : await MergeActions.continueRebase(widget.path, message);
+      final outcome = await runSigned(context, (failed) {
+        if (skip && failed == null) {
+          return MergeActions.skipRebaseCommit(widget.path);
+        }
+        return MergeActions.continueRebase(
+          widget.path,
+          // It may be a later commit that is made now.
+          failed?.rebaseStopped ?? false ? null : message,
+          unsigned: failed != null,
+        );
+      });
       if (!mounted) return false;
+      if (outcome == null) {
+        await _loadStatus();
+        return false;
+      }
       await Future.wait([_loadStatus(), _loadRepository(showSpinner: false)]);
       return !_isStopped(outcome);
     } on GitFfiException catch (e) {
       if (!mounted) return false;
       _showError(e.message);
       // It may have got further before that.
-      await _loadStatus();
+      await Future.wait([_loadStatus(), _loadRepository(showSpinner: false)]);
       return false;
     }
   }
 
   Future<bool> _commit(String message, CommitPaths? paths) async {
-    if (_mergeState?.isRebase ?? false) return _continueRebase(message);
-    final result = await runWithHooks(
+    if (_mergeState?.isReplaying ?? false) return _continueRebase(message);
+    final result = await runCommit(
       context,
-      (skipHooks) => GitActions.commit(
+      (skipHooks, unsigned) => GitActions.commit(
         widget.path,
         message,
         paths: paths,
         skipHooks: skipHooks,
+        unsigned: unsigned,
       ),
     );
     if (!mounted) return false;
     if (result == null) {
-      // A hook refused it, but may have changed files.
+      // A hook may have changed files.
       await _loadStatus();
       return false;
     }
@@ -1259,7 +1351,16 @@ class RepositoryViewState extends State<RepositoryView> {
         onLanguageChanged: widget.onLanguageChanged,
       );
     }
-    return _buildGitView(context);
+    return Column(
+      children: [
+        LfsBanner(
+          repo: widget.path,
+          status: _status,
+          onDownloaded: () => unawaited(_loadStatus()),
+        ),
+        Expanded(child: _buildGitView(context)),
+      ],
+    );
   }
 
   Map<String, List<String>> get _tagsByCommit {
@@ -1277,7 +1378,12 @@ class RepositoryViewState extends State<RepositoryView> {
         files: _status.length,
         stashes: _stashes.length,
         showStashes: _showStashes,
-        onChanged: (v) => setState(() => _showStashes = v),
+        onChanged: (v) => setState(() {
+          _showStashes = v;
+          _showDiscards = false;
+        }),
+        showDiscards: _showDiscards,
+        onShowDiscards: () => setState(() => _showDiscards = true),
         onStash: _status.isEmpty || _mergeState != null || _isStashBusy
             ? null
             : _stash,
@@ -1299,16 +1405,23 @@ class RepositoryViewState extends State<RepositoryView> {
         canPush: _branches.any((b) => !b.isRemote && b.isHead),
         onStage: _stage,
         onUnstage: _unstage,
-        onRevert: _revertFile,
+        onRevert: (entry) => _discardFiles([entry]),
         onDiscard: _discardFiles,
         onCommit: _commit,
         onCommitAndPush: _commitAndPush,
         onOpenFile: (entry) => _openFileInEditor(entry.path),
         onShowHistory: (entry) => unawaited(_showFileHistory(entry.path)),
+        onTrackInLfs: (entry) => unawaited(showLfsDialog(
+          context,
+          repo: widget.path,
+          file: entry.path,
+          onChanged: () => unawaited(_loadStatus()),
+        )),
         onRefresh: () => unawaited(_loadStatus()),
         lastCommit: _lastCommit,
         onAmend: _amend,
         draft: _commitDraft,
+        loadCommitSuggestions: () => CommitSuggestions.load(widget.path),
         onStageLines: _stageLines,
         mergeState: _mergeState,
         onResolveConflict: _resolveConflict,
@@ -1316,6 +1429,14 @@ class RepositoryViewState extends State<RepositoryView> {
         onSkipRebaseCommit: () async {
           await _continueRebase(null, skip: true);
         },
+        onKeepPatch: () async {
+          await _continueRebase(null);
+        },
+        onApplyPatch: () => unawaited(_applyPatch()),
+        onSavePatch: (changes) => unawaited(_savePatch(
+          patchNameOfChanges(widget.path, changes.paths),
+          (file) => PatchActions.saveChanges(widget.path, changes, file),
+        )),
         loadDiff: (entry, {required staged}) =>
             GitActions.workingDiff(widget.path, entry.path, staged: staged),
         loadImages: (entry, {required staged}) =>
@@ -1324,10 +1445,27 @@ class RepositoryViewState extends State<RepositoryView> {
       // Both stay, so a half-written commit message does too.
       return IndexedStack(
         sizing: StackFit.expand,
-        index: _showStashes ? 1 : 0,
+        index: _showDiscards || _showStashes ? 1 : 0,
         children: [
           files,
-          _showStashes
+          _showDiscards
+              ? DiscardsView(
+                  key: ValueKey((widget.path, _discardsVersion)),
+                  header: header,
+                  load: () => DiscardActions.list(widget.path),
+                  loadFiles: (entry) =>
+                      DiscardActions.files(widget.path, entry.id),
+                  loadPatch: (entry, file) =>
+                      DiscardActions.filePatch(widget.path, entry.id, file),
+                  loadImages: (entry, file) =>
+                      ImageDiff.discard(widget.path, entry.id, file),
+                  onRestore: _restoreDiscard,
+                  onDelete: _deleteDiscard,
+                  onOpenFile: _openFileInEditor,
+                  filesAsTree: _filesAsTree,
+                  onFilesAsTreeChanged: _setFilesAsTree,
+                )
+              : _showStashes
               ? StashView(
                   header: header,
                   stashes: _stashes,
@@ -1467,6 +1605,8 @@ class RepositoryViewState extends State<RepositoryView> {
             filesAsTree: _filesAsTree,
             onSelectFile: (path) => setState(() => _selectedFilePath = path),
             onOpenFile: _openFileInEditor,
+            loadSignature: (commit) =>
+                CommitSignature.check(widget.path, commit.id),
             loadPatch: (file) => GitActions.filePatch(
               widget.path,
               file.path,

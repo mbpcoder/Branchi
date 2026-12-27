@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use crate::git::{GitRepo, StatusEntry};
 use crate::merge::{MergeOutcome, MergeResult};
+use crate::signing::SigningFailed;
 
 /// The checked-out commit, for amending or undoing it.
 #[derive(Debug, Clone, Serialize)]
@@ -89,15 +90,9 @@ impl GitRepo {
             &options.message,
         )?;
         let tree = self.repo.find_tree(tree)?;
+        let id = self.new_amended_commit(&head, &committer, &message, &tree)?;
         index.write()?;
-        let id = head.amend(
-            Some("HEAD"),
-            None,
-            Some(&committer),
-            None,
-            Some(&message),
-            Some(&tree),
-        )?;
+        self.move_head(Some(head.id()), id, "commit (amend)")?;
         self.after_commit();
         Ok(id.to_string())
     }
@@ -186,7 +181,13 @@ impl GitRepo {
             });
         }
         // Without hooks, like git: the change was checked when first made.
-        let id = self.commit_index(message, None)?;
+        let id = match self.commit_index(message, None) {
+            Err(e) if e.is::<SigningFailed>() => {
+                self.abort_apply()?;
+                return Err(e);
+            }
+            result => result?,
+        };
         Ok(MergeOutcome {
             result: MergeResult::Committed,
             commit_id: Some(id),
@@ -209,7 +210,7 @@ impl GitRepo {
 
         self.repo
             .reset(head.as_object(), git2::ResetType::Mixed, None)?;
-        self.discard_files(&paths)?;
+        self.drop_changes(&paths)?;
         self.repo.cleanup_state()?;
         Ok(())
     }

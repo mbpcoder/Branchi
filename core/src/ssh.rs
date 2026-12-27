@@ -77,6 +77,10 @@ static ANSWERED: Condvar = Condvar::new();
 /// Only one prompt at a time.
 static ASKING: Mutex<u64> = Mutex::new(0);
 
+/// Held by the tests that set [`HANDLER`].
+#[cfg(test)]
+pub(crate) static USING_HANDLER: Mutex<()> = Mutex::new(());
+
 /// How long a prompt may stay on screen.
 const PATIENCE: Duration = Duration::from_secs(600);
 
@@ -200,7 +204,7 @@ fn register() {
 
 /// `script` in the shell git uses, so commands mean the same. On Windows
 /// that's the one of Git for Windows, which comes with an `ssh`.
-fn shell(script: &str, dir: &Path) -> io::Result<Command> {
+pub(crate) fn shell(script: &str, dir: &Path) -> io::Result<Command> {
     #[cfg(not(windows))]
     let mut command = Command::new("/bin/sh");
     #[cfg(windows)]
@@ -228,6 +232,14 @@ fn shell(script: &str, dir: &Path) -> io::Result<Command> {
 const ASKPASS: &str = r#"#!/bin/sh
 # Only tells the user something, e.g. to touch a security key.
 [ "$SSH_ASKPASS_PROMPT" = none ] && exit 0
+# ssh-keygen doesn't say for which key, or since OpenSSH 10 in other words than
+# ssh. In ssh's, as it's the same one.
+if [ -n "$BRANCHI_ASK_KEY" ]; then
+  case $1 in
+  "Enter passphrase: " | "Enter passphrase for \"$BRANCHI_ASK_KEY\": ")
+    set -- "Enter passphrase for key '$BRANCHI_ASK_KEY': " ;;
+  esac
+fi
 i=1
 while [ "$i" -le "${BRANCHI_ASK_COUNT:-0}" ]; do
   eval "p=\$BRANCHI_ASK_P$i a=\$BRANCHI_ASK_A$i"
@@ -245,7 +257,7 @@ exit 1
 "#;
 
 /// The script and its notes, in a folder only the user can read.
-struct Askpass(tempfile::TempDir);
+pub(crate) struct Askpass(tempfile::TempDir);
 
 impl Askpass {
     fn new() -> io::Result<Self> {
@@ -261,7 +273,7 @@ impl Askpass {
     }
 
     /// Has `command` ask through the script, which knows `answers`.
-    fn prepare(&self, command: &mut Command, answers: &[(String, String)]) {
+    pub(crate) fn prepare(&self, command: &mut Command, answers: &[(String, String)]) {
         let _ = fs::remove_file(self.question_file());
         command
             .env("SSH_ASKPASS", slashes(&self.0.path().join("askpass")))
@@ -289,6 +301,16 @@ impl Askpass {
         self.0.path().join(format!("question.{n}"))
     }
 
+    /// Notes that the passphrase given was wrong, for a program that doesn't
+    /// ask again by itself.
+    pub(crate) fn ask_again(&self, answers: &[(String, String)]) -> io::Result<()> {
+        let used = (0..answers.len()).rfind(|n| self.used_file(n + 1).exists());
+        match used {
+            Some(n) if self.question().is_none() => fs::write(self.question_file(), &answers[n].0),
+            _ => Ok(()),
+        }
+    }
+
     /// What was asked and not answered.
     fn question(&self) -> Option<String> {
         fs::read_to_string(self.question_file()).ok()
@@ -296,7 +318,7 @@ impl Askpass {
 }
 
 /// With `/`, which both Windows and its shell understand.
-fn slashes(path: &Path) -> String {
+pub(crate) fn slashes(path: &Path) -> String {
     let path = path.to_string_lossy();
     if cfg!(windows) {
         path.replace('\\', "/")
@@ -468,6 +490,33 @@ impl SmartSubtransport for SystemSsh {
 fn connect(url: &str, program: &str, current: &Connect) -> Result<Connection> {
     let address = Address::parse(url).context("invalid SSH address")?;
     let (script, port_option) = ssh_script(current.command.as_deref());
+    run_asking(
+        current.interactive,
+        || format!("the connection to {} was cancelled", address.host),
+        |askpass, answers| {
+            let mut command = shell(&script, &current.dir)?;
+            if let Some(port) = &address.port {
+                command.args([port_option, port]);
+            }
+            command
+                .arg(&address.host)
+                .arg(format!("{program} {}", quote(&address.path)));
+            askpass.prepare(&mut command, answers);
+            Connection::start(command).context("failed to run ssh")
+        },
+        |error| explain(error, &address.host),
+    )
+}
+
+/// Calls `run`, whose inner error is what the program printed, until it has
+/// the answers of the user it needs. `cancelled` is the error when there is
+/// no answer, and `explain` makes the one when nothing was asked.
+pub(crate) fn run_asking<T>(
+    interactive: bool,
+    cancelled: impl Fn() -> String,
+    run: impl Fn(&Askpass, &[(String, String)]) -> Result<std::result::Result<T, String>>,
+    explain: impl Fn(&str) -> String,
+) -> Result<T> {
     let askpass = Askpass::new().context("failed to prepare ssh")?;
     let mut answers: Vec<(String, String)> = passphrases()
         .iter()
@@ -476,17 +525,8 @@ fn connect(url: &str, program: &str, current: &Connect) -> Result<Connection> {
 
     // Each round answers one more question.
     for _ in 0..20 {
-        let mut command = shell(&script, &current.dir)?;
-        if let Some(port) = &address.port {
-            command.args([port_option, port]);
-        }
-        command
-            .arg(&address.host)
-            .arg(format!("{program} {}", quote(&address.path)));
-        askpass.prepare(&mut command, &answers);
-
-        let error = match Connection::start(command).context("failed to run ssh")? {
-            Ok(connection) => {
+        let error = match run(&askpass, &answers)? {
+            Ok(value) => {
                 // They worked, unless another key did.
                 let mut passphrases = passphrases();
                 for (n, (prompt, answer)) in answers.iter().enumerate() {
@@ -497,17 +537,17 @@ fn connect(url: &str, program: &str, current: &Connect) -> Result<Connection> {
                         passphrases.insert(prompt.clone(), answer.clone());
                     }
                 }
-                return Ok(connection);
+                return Ok(value);
             }
             Err(error) => error,
         };
 
         let Some(text) = askpass.question() else {
-            bail!("{}", explain(&error, &address.host));
+            bail!("{}", explain(&error));
         };
         let wrong = answers.iter().position(|(prompt, _)| *prompt == text);
         let wrong = wrong.map(|i| answers.remove(i).1);
-        if !current.interactive {
+        if !interactive {
             bail!("ssh needs an answer from you first: {}", text.trim());
         }
         let prompt = Prompt {
@@ -516,7 +556,7 @@ fn connect(url: &str, program: &str, current: &Connect) -> Result<Connection> {
             retry: wrong.is_some(),
         };
         let Some(answer) = ask(&prompt, wrong.as_deref()) else {
-            bail!("the connection to {} was cancelled", address.host);
+            bail!("{}", cancelled());
         };
         passphrases().remove(&text);
         answers.push((text, answer));
@@ -1257,6 +1297,7 @@ Host *
     #[cfg(unix)]
     fn asks_until_the_answer_is_right() {
         use std::sync::Arc;
+        let _guard = lock(&USING_HANDLER);
         let question = "Enter passphrase for key '/k': ";
         let script = format!(
             "for i in 1 2; do test \"$(\"$SSH_ASKPASS\" \"{question}\")\" = right && ok=1 && break; done; \

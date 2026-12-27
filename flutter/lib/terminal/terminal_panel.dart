@@ -255,7 +255,7 @@ class _TerminalPanelState extends State<TerminalPanel> {
                       ),
                     ),
                     PanelHideButton(
-                      tooltip: AppShortcuts.label(AppShortcut.terminal),
+                      tooltip: AppShortcuts.labelOf(context, AppShortcut.terminal),
                       onPressed: widget.onHide,
                     ),
                   ],

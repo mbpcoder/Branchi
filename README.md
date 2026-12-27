@@ -35,10 +35,13 @@ GitHub Desktop, GitKraken or TortoiseGit, give Branchi a try.
 - [Features](#features)
   - [History, changes and files](#history-changes-and-files)
   - [Stashes](#stashes)
+  - [Recent discards](#recent-discards)
   - [Branches](#branches)
   - [Worktrees](#worktrees)
   - [Submodules](#submodules)
   - [Git hooks](#git-hooks)
+  - [Signed commits and tags](#signed-commits-and-tags)
+  - [Git LFS](#git-lfs)
   - [Pull, push and auto-pull](#pull-push-and-auto-pull)
   - [Tabs for many repositories](#tabs-for-many-repositories)
   - [Update all repositories in a folder](#update-all-repositories-in-a-folder)
@@ -76,6 +79,8 @@ That is what Branchi is being built for.
 
 - The full history of any branch or tag, searchable by message, author or
   commit id, with file-by-file diffs
+- Text diffs in one column or side by side, with the changed words marked and
+  long lines wrapped if you like
 - Image diffs: the old and new picture side by side, with a swipe divider or
   as an onion skin
 - A commit graph that shows where branches split and merge
@@ -83,17 +88,24 @@ That is what Branchi is being built for.
 - Check out any commit or tag, with a warning before commits on no branch
   are lost
 - Interactive rebase: squash, reorder, reword, edit or drop commits
+- Patches: save commits or uncommitted changes as files that `git am` and
+  `git apply` take, and apply such files as commits or as changes
 - Tags: create, push and delete them
 - Branches grouped into folders (`feature/`, `hotfix/`, …) and a separate
   Remote section with each remote (`origin`, `upstream`, …) on its own
+- Pin branches to the top, and sort them by name or by last commit
 - Merge, rebase, create, rename and delete branches from a branch's right-click
   menu; deleting a branch with unmerged commits asks a second time
 - Stage or unstage files, hunks or single lines
 - Revert files and commit — or commit and push in one step
+- Optional helpers for the commit message: a type such as `feat(ui):`, and
+  co-authors picked from the repository's authors
 - Tick exactly the files to commit, staged or not, as a list or grouped by
   directory; ignored files can be shown and committed too
 - Discard the changes of a file, a folder, the ticked files or everything;
   new files are only deleted if you say so
+- Undo a discard right away, or restore files from the recent discards for
+  30 days
 - Stashes: save all or only the ticked files, preview, apply, pop, drop, or
   start a branch from one
 - Worktrees: work on several branches at once, each in its own folder and tab
@@ -107,6 +119,9 @@ That is what Branchi is being built for.
   each repository can use its own account
 - SSH through your own `ssh`, so `~/.ssh/config` and hardware keys work: create
   keys, choose one per host or repository, enter a passphrase once per session
+- Git LFS: large files are committed, checked out, pushed and pulled as such
+- Signed commits and tags, with GPG or SSH keys, using git's own settings; History
+  shows which commits are signed and checks the signature of the one you open
 - HTTP, HTTPS or SOCKS5 proxy (e.g. `ssh -D`) for git, for all repositories, one repository
   or a single remote
 - Auto-pull branch watcher that keeps the current branch up to date
@@ -117,9 +132,10 @@ That is what Branchi is being built for.
 - Built-in file browser and code editor
 - Built-in terminal with multiple terminal tabs
 - Activity log of every git action, grouped by day
-- Keyboard shortcuts for sections, panels and tabs, listed in Settings
+- Keyboard shortcuts for sections, panels and tabs, which you can change in Settings
 - Light and dark themes and accent colors
 - Interface zoom from 75 % to 200 %
+- Your own font and size for diffs and the code editor
 - Eight interface languages, including Persian, Arabic, Chinese and Spanish
 - No separate Git install needed for everyday work — the git engine is built in
 
@@ -215,6 +231,21 @@ in one step. Right-click a file or folder to discard its changes, or use
 **Stage hunk** in its diff, or click line numbers (Shift+click for a range).
 The **Files** view is a file tree with a built-in code editor.
 
+Two buttons by the commit message help writing it; both only edit the text, and
+Branchi never insists on a format. **Type** puts a
+[Conventional Commits](https://www.conventionalcommits.org) prefix such as
+`feat(ui)!:` in front of the summary, or changes the one that is there, and
+suggests the scopes used in recent commits. **Co-authors** lists the authors of
+the last 10,000 commits, with `.mailmap` applied; for someone else, type
+`Name <email>`. They are added at the end of the description as `Co-authored-by`
+lines, which GitHub and git read. Amending a commit keeps its co-authors.
+
+A diff marks the words that changed within a line. The two buttons above it
+put the old and new version **side by side** (where the panel is wide enough)
+and **wrap** long lines; both apply to every text diff, in Changes, History and
+stashes, and are remembered. Side by side, lines are picked and hunks staged the
+same way, and copying takes the text of the side you clicked.
+
 A changed image (PNG, JPEG, GIF, WebP, BMP, ICO) is shown before and after,
 **side by side**, with a **swipe** divider or as an **onion skin**, with its
 dimensions and file size. An SVG opens as a text diff; choose **Image** above it
@@ -238,6 +269,39 @@ the ticked files, with or without new files. Switch from **Files** to
 branch from it. A stash never overwrites a file you have changed since:
 Branchi stops and names the file.
 
+### Recent discards
+After you discard changes, **Undo** brings them back. Later, the clock button
+above the files in **Changes** lists what was discarded in the last 30 days:
+see each file's diff, and restore all of them or a single one. If a file has
+changed since, Branchi asks first and keeps what it replaces as another discard.
+Edits you made to files are also kept when you abort a merge, rebase or patch,
+skip a commit, or resolve a conflict with **Use mine** or **Use theirs**.
+
+The files are copied, exactly as they were, to `branchi/discards` in the
+repository's `.git` folder. They stay on your computer, are never pushed, take as
+much room as the files did, and go with the repository or worktree if you
+delete that. Delete a large one yourself to free its space sooner.
+
+### Patches
+Right-click a commit in **History**, or several selected ones, and choose **Save
+as patch…** for a file with a mail for each commit, oldest first, like
+`git format-patch --stdout`. Merges and empty commits are left out, as no patch
+can hold them. The patches button above the files in **Changes** saves the ticked,
+staged or unstaged changes, new and binary files included; right-click a file for
+only that one.
+
+**Apply patch…** behind the same button shows what is in a patch file before it
+touches anything. Apply it as uncommitted changes or, if it has commits, as
+commits with their author, date and message, like `git am`. Where the lines don't
+fit but the repository has the versions the patch was made from, Branchi merges,
+and you resolve conflicts in **Changes** and go on, skip or abort, there or with
+`git am` in a terminal. Otherwise nothing is changed, and you see which files
+don't fit. Patches that reach outside the repository, into `.git` or through a
+link are refused.
+
+If a saved commit has files with Windows line endings, its file is encoded so that
+`git am` keeps them; `git apply` can't read that one.
+
 ### Interactive rebase
 Right-click a commit in **History** and choose **Interactive rebase from
 here…** to pick, reword, squash, fix up, edit, drop or drag to reorder it and
@@ -254,6 +318,9 @@ local branch shows how far it is ahead of or behind the base branch (`main`
 by default, or any branch you pick). Right-click a branch to check it out,
 update it, merge it into the current branch, rebase onto it, merge the base
 branch into it, start a new branch from it, push it, rename it or delete it.
+**Pin to top** keeps a branch above the folders, under its full name; pins
+are saved for each repository on this computer only. The sidebar's `⋯` menu
+sorts branches by name or by last commit, newest first, in every repository.
 **Push to…** pushes it to another remote without changing the one it tracks.
 Renaming a branch doesn't rename it on the server: the next push creates it
 there under its new name, after asking, and tracks that one. Deleting a
@@ -288,6 +355,38 @@ and `pre-push` when you push a branch or tag. If a hook refuses, you see what
 it printed and can fix it or go on without hooks. Other hooks run only with
 `git` in a terminal. On Windows, running hooks needs
 [Git for Windows](https://gitforwindows.org).
+
+### Signed commits and tags
+Turn it on in **Settings → Git → Commit signing** and choose a GPG or an SSH
+key, or keep what `git` already uses: Branchi follows `commit.gpgsign`,
+`tag.gpgsign`, `gpg.format` and `user.signingkey`, also when a repository sets
+its own. Everything that makes a commit signs it: committing, amending, merging,
+reverting, cherry-picking, rebasing and applying patches. Tags are signed if they
+have a message.
+
+If signing fails, nothing is committed; you see why, and can go on without a
+signature. This needs `gpg` or `ssh-keygen` on your computer, on Windows with
+[Git for Windows](https://gitforwindows.org). X.509 signatures aren't supported.
+
+A small pen marks signed commits in **History**. It only says that there is a
+signature; open the commit to have it checked and see the key and the signer,
+who may not be the commit's author. Like git, Branchi uses `gpg` for GPG
+signatures, and for SSH the keys listed in the file set as
+`gpg.ssh.allowedSignersFile`, without those in `gpg.ssh.revocationFile`. Unlike
+git, it never fetches missing keys, and doesn't run a `gpg.program` or
+`gpg.ssh.program` set in the repository's own config to check signatures: set it
+in your global config.
+
+### Git LFS
+Repositories with [Git LFS](https://git-lfs.com) work as in a terminal: Branchi
+commits the pointers, uploads the files with a push, and downloads missing ones
+after a clone, pull or checkout. To keep more files in it, right-click one in
+**Changes** and choose **Keep in Git LFS…**, or open **Git LFS** in the toolbar.
+Commits made before that stay as they are.
+
+This needs `git-lfs`, which comes with [Git for Windows](https://gitforwindows.org).
+Without it, changes to files in Git LFS can't be committed, so a large file never
+ends up in git by accident. File locks aren't supported.
 
 ### Pull, push and auto-pull
 Fetch, pull and push from the top bar. Pushing a new branch publishes it: it
@@ -350,11 +449,20 @@ with what it changed and why anything failed. Keyboard shortcuts (on macOS,
 | Go to tab 1–9 | Alt+1 … Alt+9 |
 | Zoom in / zoom out / reset zoom | Ctrl++ / Ctrl+- / Ctrl+0 |
 
-The list is also in **Settings → Keyboard shortcuts**.
+To change one, click its keys in **Settings → Keyboard shortcuts** and press the
+new ones. Branchi says when another action already uses them, and doesn't take
+keys that you need for typing, editing text or the system. Each shortcut can also
+be removed or reset. They go by the place of the key, so they work in any
+keyboard layout.
 
 **Interface zoom** makes everything larger or smaller, from 75 % to 200 %, with
 those keys, in the bottom bar (click the percentage to reset it) or in Settings →
 Appearance.
+
+**Settings → Appearance → Code** sets the font of diffs, the code editor, commit
+hashes and paths, from the monospaced fonts installed on your computer, and the
+size of diffs and the editor. The interface zoom enlarges them further. The
+terminal keeps its own font.
 
 ### Languages, RTL and calendars
 English, Persian, Arabic, Simplified Chinese, Brazilian Portuguese, Spanish,

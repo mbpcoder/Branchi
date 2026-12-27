@@ -41,6 +41,9 @@ impl GitRepo {
         {
             bail!("{path} can only be staged as a whole.");
         }
+        if self.is_lfs(path)? {
+            bail!("{path} is kept in Git LFS and can only be staged as a whole.");
+        }
         let patch = git2::Patch::from_diff(&diff, 0)?
             .context("A binary file can only be staged as a whole.")?;
 

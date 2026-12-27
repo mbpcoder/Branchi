@@ -56,6 +56,8 @@ pub struct CommitInfo {
     pub email: String,
     pub time: DateTime<Utc>,
     pub parent_ids: Vec<String>,
+    /// Only that there is a signature, not that it is good.
+    pub signed: bool,
 }
 
 impl CommitInfo {
@@ -69,6 +71,7 @@ impl CommitInfo {
             time: DateTime::<Utc>::from_timestamp(commit.time().seconds(), 0)
                 .unwrap_or_else(Utc::now),
             parent_ids: commit.parent_ids().map(|id| id.to_string()).collect(),
+            signed: crate::verify::is_signed(commit),
         }
     }
 }
@@ -247,7 +250,7 @@ pub struct DiffFileEntry {
     pub status: FileStatus,
     pub additions: usize,
     pub deletions: usize,
-    /// Unified diff text (git's standard patch format) for this file; None
+    /// The hunks of this file, in git's standard patch format; None
     /// if it was left out for size, see [`GitRepo::commit_file_patch`].
     pub patch: Option<String>,
 }
@@ -347,6 +350,7 @@ impl From<Repository> for GitRepo {
 
 impl GitRepo {
     fn new(repo: Repository) -> Self {
+        crate::lfs::register();
         Self {
             repo,
             skip_hooks: false,
@@ -375,6 +379,7 @@ impl GitRepo {
     /// config yet. Without this a private HTTPS repo fails
     /// with a 401.
     pub fn clone(url: &str, path: impl AsRef<Path>) -> Result<Self> {
+        crate::lfs::register();
         let config = git2::Config::open_default().ok();
 
         let proxy = Proxy::find(config.as_ref(), None, url)?;
@@ -586,7 +591,7 @@ impl GitRepo {
         diff: &Diff,
         max_patches: usize,
     ) -> Result<Vec<DiffFileEntry>> {
-        use std::cell::RefCell;
+        use std::cell::{Cell, RefCell};
         use std::collections::HashMap;
 
         struct Entry {
@@ -596,9 +601,24 @@ impl GitRepo {
             patch: Option<String>,
         }
 
-        let mut patches_size = 0;
+        let patches_size = Cell::new(0);
         let entries: RefCell<HashMap<String, Entry>> = RefCell::new(HashMap::new());
         let order: RefCell<Vec<String>> = RefCell::new(Vec::new());
+        // Adds to a patch, or leaves it out once there is too much of them.
+        let append = |patch: &mut Option<String>, prefix: &str, content: &[u8]| {
+            if let Some(so_far) = patch {
+                let text = String::from_utf8_lossy(content);
+                let size = prefix.len() + text.len();
+                if patches_size.get() + size > max_patches {
+                    patches_size.set(patches_size.get() - so_far.len());
+                    *patch = None;
+                } else {
+                    patches_size.set(patches_size.get() + size);
+                    so_far.push_str(prefix);
+                    so_far.push_str(&text);
+                }
+            }
+        };
 
         diff.foreach(
             &mut |delta, _progress| {
@@ -630,7 +650,19 @@ impl GitRepo {
                 true
             },
             None,
-            None,
+            // The "@@ … @@" line, which the line numbers come from.
+            Some(&mut |delta, hunk| {
+                let path = delta
+                    .new_file()
+                    .path()
+                    .or_else(|| delta.old_file().path())
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                if let Some(entry) = entries.borrow_mut().get_mut(&path) {
+                    append(&mut entry.patch, "", hunk.header());
+                }
+                true
+            }),
             Some(&mut |delta, _hunk, line| {
                 let path = delta
                     .new_file()
@@ -653,18 +685,7 @@ impl GitRepo {
                         ' ' => " ",
                         _ => "",
                     };
-                    if let Some(patch) = &mut entry.patch {
-                        let text = String::from_utf8_lossy(line.content());
-                        let size = prefix.len() + text.len();
-                        if patches_size + size > max_patches {
-                            patches_size -= patch.len();
-                            entry.patch = None;
-                        } else {
-                            patches_size += size;
-                            patch.push_str(prefix);
-                            patch.push_str(&text);
-                        }
-                    }
+                    append(&mut entry.patch, prefix, line.content());
                 }
                 true
             }),
@@ -963,6 +984,7 @@ impl GitRepo {
     pub(crate) fn add_to_index(&self, index: &mut git2::Index, path: &str) -> Result<Vec<String>> {
         use std::io::ErrorKind;
 
+        let _storing = crate::lfs::storing();
         let workdir = self.repo.workdir().context("repository has no files")?;
         let name = path.trim_end_matches('/');
         let full = workdir.join(name);
@@ -1353,19 +1375,24 @@ impl GitRepo {
         Ok(())
     }
 
-    /// Discards working-tree changes to `path`; see [`Self::discard_files`].
-    pub fn revert_file(&self, path: impl AsRef<Path>) -> Result<()> {
-        self.discard_files(&[path])
-    }
-
-    /// Discards working-tree changes to `paths`, restoring them to the
-    /// version in the index (equivalent to `git checkout -- <paths>`).
-    /// Untracked files among them are removed instead. Staged changes and
-    /// files that aren't listed are left alone.
-    pub fn discard_files(&self, paths: &[impl AsRef<Path>]) -> Result<()> {
+    /// What [`discard_files`](Self::discard_files) does, without saving
+    /// anything first.
+    pub(crate) fn drop_changes(&self, paths: &[impl AsRef<Path>]) -> Result<()> {
         // Without any path, git would check out everything.
         if paths.is_empty() {
             return Ok(());
+        }
+        // libgit2 would write through a link that took a file's place, into
+        // whatever it points to.
+        let index = self.repo.index()?;
+        for path in paths {
+            let is_file = index
+                .get_path(path.as_ref(), 0)
+                .is_some_and(|entry| entry.mode & 0o170000 == 0o100000);
+            let file = self.repo.workdir().unwrap_or(Path::new("")).join(path);
+            if is_file && file.is_symlink() {
+                std::fs::remove_file(file)?;
+            }
         }
         let mut builder = git2::build::CheckoutBuilder::new();
         builder.force();
@@ -1683,16 +1710,17 @@ impl GitRepo {
             anyhow::bail!("Resolve all conflicts before committing.");
         }
         let mut tree_id = index.write_tree()?;
+        let mut hooks_ran = false;
         let mut message = message.to_string();
         if let Some(first_hook) = first_hook {
             let source = match self.merge_state()?.map(|state| state.kind) {
-                None => "message",
+                None | Some(MergeKind::Patch) => "message",
                 Some(MergeKind::Squash) => "squash",
                 Some(_) => "merge",
             };
             (tree_id, message) =
                 self.before_commit(first_hook, &[source], &mut index, tree_id, &message)?;
-            index.write()?;
+            hooks_ran = true;
         }
         let tree = self.repo.find_tree(tree_id)?;
         // Finishing a merge: the merged branch becomes the second parent.
@@ -1703,16 +1731,23 @@ impl GitRepo {
         let picked = self.cherry_pick_head()?;
         let author = picked.as_ref().map(|c| c.author());
 
-        let oid = self.repo.commit(
-            Some("HEAD"),
+        let oid = self.new_commit(
             author.as_ref().unwrap_or(&signature),
             &signature,
             &message,
             &tree,
             &parents,
         )?;
+        if hooks_ran {
+            index.write()?;
+        }
+        self.move_head(
+            parent.as_ref().map(|p| p.id()),
+            oid,
+            commit_action(parents.len()),
+        )?;
         self.clear_merge_state()?;
-        if first_hook.is_some() {
+        if hooks_ran {
             self.after_commit();
         }
 
@@ -1758,15 +1793,13 @@ impl GitRepo {
             anyhow::bail!("The commit hooks left nothing to commit.");
         }
 
-        index.write()?;
         let parents: Vec<&git2::Commit> = parent.iter().collect();
-        let oid = self.repo.commit(
-            Some("HEAD"),
-            &signature,
-            &signature,
-            &message,
-            &tree,
-            &parents,
+        let oid = self.new_commit(&signature, &signature, &message, &tree, &parents)?;
+        index.write()?;
+        self.move_head(
+            parent.as_ref().map(|p| p.id()),
+            oid,
+            commit_action(parents.len()),
         )?;
         self.after_commit();
         Ok(oid.to_string())
@@ -2302,6 +2335,15 @@ pub fn set_global_proxy(url: &str) -> Result<()> {
     Ok(())
 }
 
+/// How git calls a commit with that many parents in the reflog.
+fn commit_action(parents: usize) -> &'static str {
+    match parents {
+        0 => "commit (initial)",
+        1 => "commit",
+        _ => "commit (merge)",
+    }
+}
+
 /// Turns a missing config key into `None`.
 pub(crate) fn optional<T>(result: std::result::Result<T, git2::Error>) -> Result<Option<T>> {
     match result {
@@ -2393,7 +2435,7 @@ fn is_socks_url(url: &str) -> bool {
 /// The proxy setting that applies to `url`, looked up in the same places
 /// and order as libgit2: `remote.<name>.proxy`, `http.<url>.proxy` (the
 /// longest match), `http.proxy`, then the environment.
-fn configured_proxy(
+pub(crate) fn configured_proxy(
     config: Option<&git2::Config>,
     remote: Option<&str>,
     url: &str,
@@ -2829,13 +2871,46 @@ mod tests {
 
         let files = repo.commit_diff(&id).unwrap();
         let shown: Vec<_> = files.iter().map(|f| f.patch.as_deref()).collect();
-        assert_eq!(shown, [Some("+one\n"), None, Some("+two\n")]);
+        assert_eq!(
+            shown,
+            [
+                Some("@@ -0,0 +1 @@\n+one\n"),
+                None,
+                Some("@@ -0,0 +1 @@\n+two\n")
+            ]
+        );
         assert_eq!(files[1].additions, MAX_PATCHES / 15);
 
         let patch = repo.commit_file_patch(&id, &id, "b[1].txt").unwrap();
-        assert_eq!(patch.lines().count(), MAX_PATCHES / 15);
-        assert!(patch.starts_with("+a line of text\n+a"));
+        assert_eq!(patch.lines().count(), 1 + MAX_PATCHES / 15);
+        assert!(patch.starts_with(&format!(
+            "@@ -0,0 +1,{} @@\n+a line of text\n+a",
+            MAX_PATCHES / 15
+        )));
         assert!(repo.commit_file_patch(&id, &id, "missing.txt").is_err());
+    }
+
+    #[test]
+    fn commit_patches_have_hunk_headers() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = GitRepo::init(dir.path()).unwrap();
+        let mut lines: Vec<String> = (1..=30).map(|i| i.to_string()).collect();
+        write_file(dir.path(), "a.txt", &(lines.join("\n") + "\n"));
+        repo.stage("a.txt").unwrap();
+        repo.commit("add", "A", "a@example.com").unwrap();
+        lines[1] = "two".into();
+        lines[27] = "x".into();
+        write_file(dir.path(), "a.txt", &(lines.join("\n") + "\n"));
+        repo.stage("a.txt").unwrap();
+        let id = repo.commit("change", "A", "a@example.com").unwrap();
+
+        let files = repo.commit_diff(&id).unwrap();
+        let patch = files[0].patch.as_deref().unwrap();
+        let headers: Vec<_> = patch.lines().filter(|l| l.starts_with("@@")).collect();
+        assert_eq!(headers.len(), 2);
+        assert!(headers[0].starts_with("@@ -1,5 +1,5 @@"));
+        assert!(headers[1].starts_with("@@ -25,6 +25,6 @@"));
+        assert_eq!((files[0].additions, files[0].deletions), (2, 2));
     }
 
     #[test]
@@ -3663,7 +3738,7 @@ mod tests {
             Some(FileStatus::Modified)
         );
 
-        repo.revert_file("a.txt").unwrap();
+        repo.discard_files(&["a.txt"]).unwrap();
 
         assert!(repo.status().unwrap().is_empty());
         assert_eq!(fs::read_to_string(dir.path().join("a.txt")).unwrap(), "one");

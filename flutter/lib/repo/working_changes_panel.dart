@@ -7,13 +7,18 @@ import 'package:flutter/services.dart';
 import '../l10n/app_locale.dart';
 import '../theme/app_theme.dart';
 import '../widgets/context_menu.dart';
+import 'changes/commit_helpers.dart';
+import 'changes/commit_message.dart';
 import 'changes/commit_selection.dart';
+import 'changes/diff_view_options.dart';
 import 'changes/image_diff_view.dart';
 import 'changes/unified_diff_view.dart';
 import 'commit_actions.dart';
 import 'image_diff.dart';
 import 'merge.dart';
 import 'models.dart';
+import 'patches/patch_menu_button.dart';
+import 'patches/patches.dart';
 import 'path_tree.dart';
 
 /// Status bar shown at the top of the commit-log column: summarizes the
@@ -90,6 +95,7 @@ class WorkingChangesDetail extends StatefulWidget {
     required this.onCommitAndPush,
     required this.onOpenFile,
     this.onShowHistory,
+    this.onTrackInLfs,
     required this.onRefresh,
     this.branchName,
     required this.selection,
@@ -106,11 +112,18 @@ class WorkingChangesDetail extends StatefulWidget {
     this.onResolveConflict,
     this.onAbortMerge,
     this.onSkipRebaseCommit,
+    this.onKeepPatch,
+    this.onApplyPatch,
+    this.onSavePatch,
     this.lastCommit,
     this.onAmend,
     this.draft,
     this.onStageLines,
+    this.loadCommitSuggestions,
   });
+
+  /// Loads the people and scopes offered by the commit form.
+  final LoadCommitSuggestions? loadCommitSuggestions;
 
   /// The commit "Amend last commit" is about; null when there is none.
   final LastCommit? lastCommit;
@@ -168,6 +181,9 @@ class WorkingChangesDetail extends StatefulWidget {
   final Future<List<String>> Function(String folder) loadIgnoredFolder;
   final ValueChanged<StatusEntry> onOpenFile;
   final ValueChanged<StatusEntry>? onShowHistory;
+
+  /// Offers to keep files like this one in Git LFS.
+  final void Function(StatusEntry entry)? onTrackInLfs;
   final VoidCallback onRefresh;
 
   /// The checked-out branch, shown on the commit button ("Commit to main").
@@ -190,6 +206,14 @@ class WorkingChangesDetail extends StatefulWidget {
   final Future<void> Function()? onAbortMerge;
   final Future<void> Function()? onSkipRebaseCommit;
 
+  /// Finishes a patch without a commit.
+  final Future<void> Function()? onKeepPatch;
+
+  final VoidCallback? onApplyPatch;
+
+  /// Saves changes as a patch file; null hides everything about patches.
+  final ValueChanged<ChangesToSave>? onSavePatch;
+
   @override
   State<WorkingChangesDetail> createState() => _WorkingChangesDetailState();
 }
@@ -203,6 +227,7 @@ enum _Section { staged, unstaged, ignored }
 class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
   final _summaryController = TextEditingController();
   final _descriptionController = TextEditingController();
+  final _summaryFocus = FocusNode();
   bool _isCommitting = false;
   bool _isBulkUpdating = false;
 
@@ -238,15 +263,55 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
   /// The commit being amended, while that is ticked.
   LastCommit? _amending;
 
+  /// Its co-authors that were added to a message the user had already
+  /// written.
+  List<CoAuthor> _keptCoAuthors = const [];
+
   void _setAmending(LastCommit? commit) {
     final previous = _amending;
     _amending = commit;
+    for (final author in _keptCoAuthors) {
+      _descriptionController.value =
+          CommitTrailers.remove(_descriptionController.value, author);
+    }
+    _keptCoAuthors = const [];
     if (commit != null) {
+      final written = CommitTrailers.of(_descriptionController.text);
       // Never over something the user wrote.
-      if (_message.isEmpty) _fillForm(commit.message);
+      if (_message.isEmpty) {
+        _fillForm(commit.message);
+      } else if (_summaryController.text.trim().isEmpty &&
+          written.isOnlyCoAuthors) {
+        // Only picked co-authors so far: they join those of the commit.
+        _fillForm(commit.message);
+        _addCoAuthors(written.coAuthors);
+      } else {
+        _keptCoAuthors = _addCoAuthors(
+          CommitTrailers.of(_descriptionOf(commit.message)).coAuthors,
+        );
+      }
     } else if (previous != null && _message == previous.message.trim()) {
       _fillForm('');
     }
+  }
+
+  /// Returns those that weren't in the description yet.
+  List<CoAuthor> _addCoAuthors(List<CoAuthor> authors) {
+    final named = {
+      for (final a in CommitTrailers.of(_descriptionController.text).coAuthors)
+        a.key,
+    };
+    final added = authors.where((a) => !named.contains(a.key)).toList();
+    for (final author in added) {
+      _descriptionController.value =
+          CommitTrailers.add(_descriptionController.value, author);
+    }
+    return added;
+  }
+
+  static String _descriptionOf(String message) {
+    final split = message.indexOf('\n');
+    return split == -1 ? '' : message.substring(split + 1).trim();
   }
 
   void _takeDraft() {
@@ -264,8 +329,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
     final split = message.indexOf('\n');
     _summaryController.text =
         split == -1 ? message : message.substring(0, split).trim();
-    _descriptionController.text =
-        split == -1 ? '' : message.substring(split + 1).trim();
+    _descriptionController.text = _descriptionOf(message);
   }
 
   List<StatusEntry> get _staged =>
@@ -331,6 +395,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
   void dispose() {
     _summaryController.dispose();
     _descriptionController.dispose();
+    _summaryFocus.dispose();
     super.dispose();
   }
 
@@ -538,6 +603,10 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
   /// Text of the Commit button while a merge, squash or rebase waits.
   String _finishLabel(MergeState merge) => translate(merge.isRebase
       ? 'rebase_continue'
+      : merge.isPatchCommits
+      ? 'patch_continue'
+      : merge.isPatch
+      ? 'patch_finish'
       : merge.isSquash
           ? 'merge_finish_squash'
           : merge.isRevert
@@ -561,6 +630,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
     setState(() => _isCommitting = false);
     if (ok) {
       _amending = null;
+      _keptCoAuthors = const [];
       _summaryController.clear();
       _descriptionController.clear();
     }
@@ -661,6 +731,13 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
         if (entry.unstaged != null && section != _Section.ignored)
           PopupMenuItem(
               value: 'revert', child: Text(translate('changes_discard'))),
+        if (widget.onTrackInLfs != null &&
+            section != _Section.ignored &&
+            entry.staged != FileChangeStatus.deleted &&
+            entry.unstaged != FileChangeStatus.deleted)
+          PopupMenuItem(value: 'lfs', child: Text(translate('lfs_track_file'))),
+        if (widget.onSavePatch != null)
+          PopupMenuItem(value: 'patch', child: Text(translate('patch_save'))),
         if (ticked.length > 1)
           PopupMenuItem(
             value: 'discard_selected',
@@ -676,6 +753,17 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
         widget.onOpenFile(entry);
       case 'history':
         widget.onShowHistory!(entry);
+      case 'lfs':
+        widget.onTrackInLfs!(entry);
+      case 'patch':
+        // What its diff shows.
+        widget.onSavePatch!((
+          paths: CommitPaths(
+            staged: [if (staged) entry.path],
+            worktree: [if (!staged) entry.path],
+          ),
+          unstagedOnly: !staged,
+        ));
       case 'stage':
         await widget.onStage(entry);
       case 'unstage':
@@ -785,7 +873,11 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
           _MergeBanner(
             state: merge,
             onAbort: busy ? null : widget.onAbortMerge,
-            onSkip: busy || !merge.isRebase ? null : widget.onSkipRebaseCommit,
+            onSkip:
+                busy || !merge.isReplaying ? null : widget.onSkipRebaseCommit,
+            onKeep: busy || !merge.isPatch || merge.conflicts.isNotEmpty
+                ? null
+                : widget.onKeepPatch,
           ),
           if (merge.conflicts.isNotEmpty) ...[
             _SectionHeader(
@@ -890,6 +982,17 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
             onTap: () => widget.onShowIgnoredChanged(!widget.showIgnored),
           ),
           const SizedBox(width: 4),
+          if (widget.onSavePatch != null) ...[
+            PatchMenuButton(
+              status: widget.status,
+              ticked: _commitPaths,
+              onApply: widget.mergeState == null && !_isCommitting
+                  ? widget.onApplyPatch
+                  : null,
+              onSave: widget.onSavePatch!,
+            ),
+            const SizedBox(width: 4),
+          ],
           _IconAction(
             icon: Icons.refresh,
             tooltip: translate('changes_refresh'),
@@ -1094,9 +1197,21 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _FieldLabel(translate('changes_summary')),
+          _FieldLabel(
+            translate('changes_summary'),
+            action: CommitTypeButton(
+              summary: _summaryController,
+              summaryFocus: _summaryFocus,
+              onChanged: () => setState(() {}),
+              load: widget.loadCommitSuggestions,
+            ),
+          ),
           TextField(
             controller: _summaryController,
+            focusNode: _summaryFocus,
+            // Else coming back from the type picker selects the message, and
+            // the next key replaces it.
+            selectAllOnFocus: false,
             style: TextStyle(color: b.fg, fontSize: 13),
             textAlignVertical: TextAlignVertical.center,
             decoration: _inputDecoration(b).copyWith(
@@ -1107,7 +1222,13 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
             onSubmitted: (_) => _commit(push: false),
           ),
           const SizedBox(height: 10),
-          _FieldLabel(translate('changes_description')),
+          _FieldLabel(
+            translate('changes_description'),
+            action: CoAuthorsButton(
+              description: _descriptionController,
+              load: widget.loadCommitSuggestions,
+            ),
+          ),
           TextField(
             controller: _descriptionController,
             style: TextStyle(color: b.fg, fontSize: 13),
@@ -1142,7 +1263,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
                   onPressed: canCommit &&
                           widget.canPush &&
                           _amending == null &&
-                          !(merge?.isRebase ?? false)
+                          !(merge?.isReplaying ?? false)
                       ? () => _commit(push: true)
                       : null,
                   child: Text(translate('changes_commit_and_push')),
@@ -1226,7 +1347,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 14),
           decoration: BoxDecoration(border: Border(bottom: b.hairline)),
-          child: Row(
+          child: LayoutBuilder(builder: (context, constraints) => Row(
             children: [
               Flexible(
                 child: Text(
@@ -1237,7 +1358,10 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
                   style: b.mono(fontSize: 12),
                 ),
               ),
-              if (diff != null && !diff.isBinary) ...[
+              // The buttons need the room when it's narrow.
+              if (diff != null &&
+                  !diff.isBinary &&
+                  constraints.maxWidth >= 440) ...[
                 const SizedBox(width: 12),
                 Text('+${diff.additions}',
                     style: TextStyle(color: b.add, fontSize: 12)),
@@ -1246,6 +1370,8 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
                     style: TextStyle(color: b.del, fontSize: 12)),
               ],
               const Spacer(),
+              if (diff != null && diff.hunks.isNotEmpty)
+                const DiffViewToggles(),
               _IconAction(
                 icon: Icons.open_in_new,
                 tooltip: translate('changes_open_in_editor'),
@@ -1276,7 +1402,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
                         : widget.onStage(entry),
               ),
             ],
-          ),
+          )),
         ),
         Expanded(
           child: FileDiffView(
@@ -1353,13 +1479,17 @@ class _MergeBanner extends StatelessWidget {
     required this.state,
     required this.onAbort,
     required this.onSkip,
+    required this.onKeep,
   });
 
   final MergeState state;
   final Future<void> Function()? onAbort;
 
-  /// Rebase only: drop the commit being replayed.
+  /// Rebase and patches only: drop the commit being replayed.
   final Future<void> Function()? onSkip;
+
+  /// A patch without commits only: leave the files as they are now.
+  final Future<void> Function()? onKeep;
 
   @override
   Widget build(BuildContext context) {
@@ -1371,6 +1501,13 @@ class _MergeBanner extends StatelessWidget {
             .replaceAll('{onto}', state.onto ?? '?')
             .replaceAll('{step}', '${state.step}')
             .replaceAll('{total}', '${state.total}')
+        : state.isPatchCommits
+        ? translate('patch_commits_banner')
+            .replaceAll('{step}', '${state.step}')
+            .replaceAll('{total}', '${state.total}')
+            .replaceAll('{message}', state.message.split('\n').first)
+        : state.isPatch
+        ? translate('patch_banner')
         : state.isCherryPick
             ? translate('cherry_pick_banner')
                 .replaceAll('{message}', state.message.split('\n').first)
@@ -1392,13 +1529,15 @@ class _MergeBanner extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 1),
                 child: Icon(
-                  state.isEditing
+                  state.isEditing || state.isUnapplied
                       ? Icons.pause_circle_outline
                       : count == 0
                       ? Icons.check_circle_outline
                       : Icons.warning_amber,
                   size: 16,
-                  color: count == 0 && !state.isEditing ? b.add : b.mod,
+                  color: count == 0 && !state.isEditing && !state.isUnapplied
+                      ? b.add
+                      : b.mod,
                 ),
               ),
               const SizedBox(width: 10),
@@ -1419,6 +1558,8 @@ class _MergeBanner extends StatelessWidget {
                     Text(
                       state.isEditing
                           ? translate('irebase_editing')
+                          : state.isUnapplied
+                          ? translate('patch_unapplied')
                           : count == 0
                           ? translate('merge_all_resolved')
                           : translate('merge_conflicts_left')
@@ -1433,12 +1574,24 @@ class _MergeBanner extends StatelessWidget {
           Wrap(
             alignment: WrapAlignment.end,
             children: [
-              if (state.isRebase && !state.isEditing)
+              if (state.isReplaying && !state.isEditing)
                 Tooltip(
-                  message: translate('rebase_skip_tip'),
+                  message: translate(
+                    state.isRebase ? 'rebase_skip_tip' : 'patch_skip_tip',
+                  ),
                   child: TextButton(
                     onPressed: onSkip == null ? null : () => onSkip!(),
-                    child: Text(translate('rebase_skip')),
+                    child: Text(translate(
+                      state.isRebase ? 'rebase_skip' : 'patch_skip',
+                    )),
+                  ),
+                ),
+              if (state.isPatch)
+                Tooltip(
+                  message: translate('patch_keep_tip'),
+                  child: TextButton(
+                    onPressed: onKeep == null ? null : () => onKeep!(),
+                    child: Text(translate('patch_keep')),
                   ),
                 ),
               TextButton(
@@ -1446,6 +1599,8 @@ class _MergeBanner extends StatelessWidget {
                 style: TextButton.styleFrom(foregroundColor: b.del),
                 child: Text(translate(state.isRebase
                     ? 'rebase_abort'
+                    : state.isPatch || state.isPatchCommits
+                    ? 'patch_abort'
                     : state.isSquash
                         ? 'merge_abort_squash'
                         : state.isRevert
@@ -1928,17 +2083,27 @@ class _FileRowState extends State<_FileRow> {
     };
 
 class _FieldLabel extends StatelessWidget {
-  const _FieldLabel(this.text);
+  const _FieldLabel(this.text, {required this.action});
 
   final String text;
+
+  /// At the other end of the line.
+  final Widget action;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Text(
-        text,
-        style: TextStyle(color: context.branchi.muted, fontSize: 11),
+      padding: const EdgeInsets.only(bottom: 3),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            text,
+            style: TextStyle(color: context.branchi.muted, fontSize: 11),
+          ),
+          const SizedBox(width: 12),
+          Flexible(child: action),
+        ],
       ),
     );
   }

@@ -1,4 +1,4 @@
-import 'package:branchi/repo/branch_sidebar.dart';
+import 'package:branchi/repo/branch_sort.dart';
 import 'package:branchi/repo/models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
