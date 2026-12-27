@@ -35,6 +35,7 @@ GitHub Desktop, GitKraken or TortoiseGit, give Branchi a try.
 - [Features](#features)
   - [History, changes and files](#history-changes-and-files)
   - [Stashes](#stashes)
+  - [Recent discards](#recent-discards)
   - [Branches](#branches)
   - [Worktrees](#worktrees)
   - [Submodules](#submodules)
@@ -99,6 +100,8 @@ That is what Branchi is being built for.
   directory; ignored files can be shown and committed too
 - Discard the changes of a file, a folder, the ticked files or everything;
   new files are only deleted if you say so
+- Undo a discard right away, or restore files from the recent discards for
+  30 days
 - Stashes: save all or only the ticked files, preview, apply, pop, drop, or
   start a branch from one
 - Worktrees: work on several branches at once, each in its own folder and tab
@@ -250,6 +253,19 @@ the ticked files, with or without new files. Switch from **Files** to
 **Stashes** to see what each one holds and apply, pop or drop it, or create a
 branch from it. A stash never overwrites a file you have changed since:
 Branchi stops and names the file.
+
+### Recent discards
+After you discard changes, **Undo** brings them back. Later, the clock button
+above the files in **Changes** lists what was discarded in the last 30 days:
+see each file's diff, and restore all of them or a single one. If a file has
+changed since, Branchi asks first and keeps what it replaces as another discard.
+Edits you made to files are also kept when you abort a merge or rebase, skip a
+commit, or resolve a conflict with **Use mine** or **Use theirs**.
+
+The files are copied, exactly as they were, to `branchi/discards` in the
+repository's `.git` folder. They stay on your computer, are never pushed, take as
+much room as the files did, and go with the repository or worktree if you
+delete that. Delete a large one yourself to free its space sooner.
 
 ### Interactive rebase
 Right-click a commit in **History** and choose **Interactive rebase from

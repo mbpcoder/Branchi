@@ -1372,19 +1372,24 @@ impl GitRepo {
         Ok(())
     }
 
-    /// Discards working-tree changes to `path`; see [`Self::discard_files`].
-    pub fn revert_file(&self, path: impl AsRef<Path>) -> Result<()> {
-        self.discard_files(&[path])
-    }
-
-    /// Discards working-tree changes to `paths`, restoring them to the
-    /// version in the index (equivalent to `git checkout -- <paths>`).
-    /// Untracked files among them are removed instead. Staged changes and
-    /// files that aren't listed are left alone.
-    pub fn discard_files(&self, paths: &[impl AsRef<Path>]) -> Result<()> {
+    /// What [`discard_files`](Self::discard_files) does, without saving
+    /// anything first.
+    pub(crate) fn drop_changes(&self, paths: &[impl AsRef<Path>]) -> Result<()> {
         // Without any path, git would check out everything.
         if paths.is_empty() {
             return Ok(());
+        }
+        // libgit2 would write through a link that took a file's place, into
+        // whatever it points to.
+        let index = self.repo.index()?;
+        for path in paths {
+            let is_file = index
+                .get_path(path.as_ref(), 0)
+                .is_some_and(|entry| entry.mode & 0o170000 == 0o100000);
+            let file = self.repo.workdir().unwrap_or(Path::new("")).join(path);
+            if is_file && file.is_symlink() {
+                std::fs::remove_file(file)?;
+            }
         }
         let mut builder = git2::build::CheckoutBuilder::new();
         builder.force();
@@ -3730,7 +3735,7 @@ mod tests {
             Some(FileStatus::Modified)
         );
 
-        repo.revert_file("a.txt").unwrap();
+        repo.discard_files(&["a.txt"]).unwrap();
 
         assert!(repo.status().unwrap().is_empty());
         assert_eq!(fs::read_to_string(dir.path().join("a.txt")).unwrap(), "one");

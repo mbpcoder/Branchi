@@ -6,6 +6,7 @@ use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
+use crate::discards::Cause;
 use crate::git::{CommitInfo, GitRepo};
 use crate::hooks::HookFailed;
 use crate::signing::SigningFailed;
@@ -262,7 +263,7 @@ impl GitRepo {
         let id = match self.commit_index(message, Some(first_hook)) {
             Err(e) if e.is::<HookFailed>() || e.is::<SigningFailed>() => {
                 // The files had no changes of their own before.
-                self.abort_merge()?;
+                self.go_back()?;
                 return Err(e);
             }
             result => result?,
@@ -327,7 +328,7 @@ impl GitRepo {
     }
 
     /// The commit named on the first line of `.git/<name>`.
-    fn commit_in_file(&self, name: &str) -> Result<Option<git2::Commit<'_>>> {
+    pub(crate) fn commit_in_file(&self, name: &str) -> Result<Option<git2::Commit<'_>>> {
         let text = std::fs::read_to_string(self.repo.path().join(name)).unwrap_or_default();
         let found = text
             .lines()
@@ -358,8 +359,15 @@ impl GitRepo {
     }
 
     /// Cancels an in-progress merge, putting the branch and files back as
-    /// they were before it started.
+    /// they were before it started. What was done since then is kept as a
+    /// discard.
     pub fn abort_merge(&self) -> Result<()> {
+        let work = self.work_in_progress()?;
+        self.saving(Cause::Abort, &work, || self.go_back())?;
+        Ok(())
+    }
+
+    fn go_back(&self) -> Result<()> {
         if self.is_rebasing() {
             return self.abort_rebase();
         }
@@ -378,8 +386,19 @@ impl GitRepo {
 
     /// Resolves the conflict in `path` by taking one side whole: `ours`
     /// (the current branch) or `theirs` (the merged branch). A side that
-    /// deleted the file deletes it.
+    /// deleted the file deletes it. Edits made to the file are kept as a
+    /// discard.
     pub fn resolve_conflict(&self, path: &str, side: &str) -> Result<()> {
+        let edited = if self.is_untouched_conflict(path)? {
+            Vec::new()
+        } else {
+            vec![path.to_string()]
+        };
+        self.saving(Cause::Resolve, &edited, || self.take_side(path, side))?;
+        Ok(())
+    }
+
+    fn take_side(&self, path: &str, side: &str) -> Result<()> {
         let mut index = self.repo.index()?;
         let conflict = index
             .conflicts()?
@@ -485,7 +504,14 @@ impl GitRepo {
     }
 
     /// Drops the commit the rebase stopped on and goes on with the rest.
+    /// What was done to resolve it is kept as a discard.
     pub fn skip_rebase_commit(&self) -> Result<MergeOutcome> {
+        let work = self.work_in_progress()?;
+        let (outcome, _) = self.saving(Cause::Abort, &work, || self.skip_commit())?;
+        Ok(outcome)
+    }
+
+    fn skip_commit(&self) -> Result<MergeOutcome> {
         if self.is_rebasing_interactively() {
             return self.skip_interactive_rebase_commit();
         }

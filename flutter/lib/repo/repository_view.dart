@@ -25,6 +25,9 @@ import 'lfs/lfs_dialog.dart';
 import 'merge.dart';
 import 'changes/commit_selection.dart';
 import 'changes/discard_dialog.dart';
+import 'discards/discards.dart';
+import 'discards/discards_view.dart';
+import 'discards/restore_discard.dart';
 import 'models.dart';
 import 'panel_layout_store.dart';
 import 'repo_controller.dart';
@@ -146,6 +149,12 @@ class RepositoryViewState extends State<RepositoryView> {
   bool _showStashes = false;
   bool _isStashBusy = false;
 
+  /// Whether Changes shows the recent discards instead.
+  bool _showDiscards = false;
+
+  /// Bumped to load them anew.
+  int _discardsVersion = 0;
+
   double _sidebarWidth = _defaultSidebarWidth;
   double _commitListWidth = _defaultCommitListWidth;
 
@@ -163,6 +172,7 @@ class RepositoryViewState extends State<RepositoryView> {
     super.initState();
     _attachController();
     _loadRepository();
+    unawaited(DiscardActions.deleteOld(widget.path));
     _loadPanelLayout();
   }
 
@@ -186,7 +196,9 @@ class RepositoryViewState extends State<RepositoryView> {
       _ignored = const [];
       _stashes = const [];
       _showStashes = false;
+      _showDiscards = false;
       _loadRepository();
+      unawaited(DiscardActions.deleteOld(widget.path));
     }
   }
 
@@ -646,7 +658,7 @@ class RepositoryViewState extends State<RepositoryView> {
       outcome?.result == 'conflicts' || outcome?.result == 'stopped';
 
   void _openChanges() {
-    setState(() => _showStashes = false);
+    setState(() => _showStashes = _showDiscards = false);
     _setSection(RepoSection.changes);
   }
 
@@ -876,48 +888,44 @@ class RepositoryViewState extends State<RepositoryView> {
     return result.isSuccess;
   }
 
-  Future<bool> _revertFile(StatusEntry entry) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Revert file?'),
-        content: Text(
-          'This discards uncommitted working-tree changes to '
-          '"${entry.path}". This cannot be undone.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Revert'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return false;
-
-    final result = await GitActions.revertFile(widget.path, entry.path);
-    if (!mounted) return false;
-    if (result.isSuccess) {
-      await _loadStatus();
-    } else {
-      _showError(result.error!);
-    }
-    return result.isSuccess;
-  }
-
   /// Discards the unstaged changes of [entries] in one go, after asking.
   Future<void> _discardFiles(List<StatusEntry> entries) async {
     final paths = await showDiscardDialog(context, entries);
     if (paths == null || !mounted) return;
-    final result = await GitActions.discardFiles(widget.path, paths);
+    final repo = widget.path;
+    final messenger = ScaffoldMessenger.of(context);
+    // Undo still works when another tab is opened meanwhile.
+    final root = Navigator.of(context).context;
+    try {
+      final id = await DiscardActions.discard(repo, paths);
+      if (id != null) {
+        showDiscarded(messenger, files: paths.length, onUndo: () async {
+          await restoreDiscard(root, repo, id);
+          if (!mounted) return;
+          setState(() => _discardsVersion++);
+          await _loadStatus();
+        });
+      }
+    } on GitFfiException catch (e) {
+      if (mounted) _showError(e.message);
+    }
     if (!mounted) return;
-    if (!result.isSuccess) _showError(result.error!);
     // Also after a failure, which may have discarded some of them.
     await _loadStatus();
+  }
+
+  Future<void> _restoreDiscard(DiscardEntry entry, List<String>? files) async {
+    final root = Navigator.of(context).context;
+    await restoreDiscard(root, widget.path, entry.id, files: files);
+    if (mounted) await _loadStatus();
+  }
+
+  Future<void> _deleteDiscard(DiscardEntry entry) async {
+    try {
+      await DiscardActions.delete(widget.path, entry.id);
+    } on GitFfiException catch (e) {
+      if (mounted) _showError(e.message);
+    }
   }
 
   /// Runs a stash action, one at a time, then reloads. True on success.
@@ -1314,7 +1322,12 @@ class RepositoryViewState extends State<RepositoryView> {
         files: _status.length,
         stashes: _stashes.length,
         showStashes: _showStashes,
-        onChanged: (v) => setState(() => _showStashes = v),
+        onChanged: (v) => setState(() {
+          _showStashes = v;
+          _showDiscards = false;
+        }),
+        showDiscards: _showDiscards,
+        onShowDiscards: () => setState(() => _showDiscards = true),
         onStash: _status.isEmpty || _mergeState != null || _isStashBusy
             ? null
             : _stash,
@@ -1336,7 +1349,7 @@ class RepositoryViewState extends State<RepositoryView> {
         canPush: _branches.any((b) => !b.isRemote && b.isHead),
         onStage: _stage,
         onUnstage: _unstage,
-        onRevert: _revertFile,
+        onRevert: (entry) => _discardFiles([entry]),
         onDiscard: _discardFiles,
         onCommit: _commit,
         onCommitAndPush: _commitAndPush,
@@ -1367,10 +1380,27 @@ class RepositoryViewState extends State<RepositoryView> {
       // Both stay, so a half-written commit message does too.
       return IndexedStack(
         sizing: StackFit.expand,
-        index: _showStashes ? 1 : 0,
+        index: _showDiscards || _showStashes ? 1 : 0,
         children: [
           files,
-          _showStashes
+          _showDiscards
+              ? DiscardsView(
+                  key: ValueKey((widget.path, _discardsVersion)),
+                  header: header,
+                  load: () => DiscardActions.list(widget.path),
+                  loadFiles: (entry) =>
+                      DiscardActions.files(widget.path, entry.id),
+                  loadPatch: (entry, file) =>
+                      DiscardActions.filePatch(widget.path, entry.id, file),
+                  loadImages: (entry, file) =>
+                      ImageDiff.discard(widget.path, entry.id, file),
+                  onRestore: _restoreDiscard,
+                  onDelete: _deleteDiscard,
+                  onOpenFile: _openFileInEditor,
+                  filesAsTree: _filesAsTree,
+                  onFilesAsTreeChanged: _setFilesAsTree,
+                )
+              : _showStashes
               ? StashView(
                   header: header,
                   stashes: _stashes,

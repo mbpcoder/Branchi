@@ -36,6 +36,8 @@ pub enum Change {
     Commits { oldest: String, newest: String },
     /// What the stash with this id holds.
     Stash { id: String },
+    /// What this discard threw away.
+    Discard { id: String },
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -128,6 +130,14 @@ impl GitRepo {
                     blob(new)?,
                 )
             }
+            Change::Discard { id } => {
+                let (base, saved) = self.saved_image(id, file)?;
+                let new = match saved {
+                    Some(saved) => self.side_on_disk(&saved, max)?,
+                    None => Side::Absent,
+                };
+                (blob(base)?, new)
+            }
         };
         Ok(ImageDiff { old, new })
     }
@@ -184,12 +194,17 @@ impl GitRepo {
         if !info.is_file() {
             return Ok(Side::Absent);
         }
-        if info.len() > max {
-            return Ok(Side::TooLarge { size: info.len() });
+        self.side_on_disk(&full, max)
+    }
+
+    fn side_on_disk(&self, file: &Path, max: u64) -> Result<Side> {
+        let size = file.metadata()?.len();
+        if size > max {
+            return Ok(Side::TooLarge { size });
         }
         // It may be growing.
         let mut content = Vec::new();
-        std::fs::File::open(&full)?
+        std::fs::File::open(file)?
             .take(max + 1)
             .read_to_end(&mut content)?;
         if content.len() as u64 > max {
