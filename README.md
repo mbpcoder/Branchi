@@ -128,9 +128,10 @@ That is what Branchi is being built for.
 - Built-in file browser and code editor
 - Built-in terminal with multiple terminal tabs
 - Activity log of every git action, grouped by day
-- Keyboard shortcuts for sections, panels and tabs, listed in Settings
+- Keyboard shortcuts for sections, panels and tabs, which you can change in Settings
 - Light and dark themes and accent colors
 - Interface zoom from 75 % to 200 %
+- Your own font and size for diffs and the code editor
 - Eight interface languages, including Persian, Arabic, Chinese and Spanish
 - No separate Git install needed for everyday work — the git engine is built in
 
@@ -414,11 +415,20 @@ with what it changed and why anything failed. Keyboard shortcuts (on macOS,
 | Go to tab 1–9 | Alt+1 … Alt+9 |
 | Zoom in / zoom out / reset zoom | Ctrl++ / Ctrl+- / Ctrl+0 |
 
-The list is also in **Settings → Keyboard shortcuts**.
+To change one, click its keys in **Settings → Keyboard shortcuts** and press the
+new ones. Branchi says when another action already uses them, and doesn't take
+keys that you need for typing, editing text or the system. Each shortcut can also
+be removed or reset. They go by the place of the key, so they work in any
+keyboard layout.
 
 **Interface zoom** makes everything larger or smaller, from 75 % to 200 %, with
 those keys, in the bottom bar (click the percentage to reset it) or in Settings →
 Appearance.
+
+**Settings → Appearance → Code** sets the font of diffs, the code editor, commit
+hashes and paths, from the monospaced fonts installed on your computer, and the
+size of diffs and the editor. The interface zoom enlarges them further. The
+terminal keeps its own font.
 
 ### Languages, RTL and calendars
 English, Persian, Arabic, Simplified Chinese, Brazilian Portuguese, Spanish,
