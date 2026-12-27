@@ -10,6 +10,7 @@ pub mod commit_suggestions;
 pub mod content_search;
 pub mod credentials;
 pub mod db;
+pub mod discards;
 pub mod ffi;
 pub mod file_history;
 pub mod file_search;

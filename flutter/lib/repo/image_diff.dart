@@ -72,6 +72,12 @@ class ImageDiff {
         'stash': {'id': id},
       });
 
+  /// What discard [id] threw away.
+  static Future<ImageDiff> discard(String repo, String id, String file) =>
+      _load(repo, file, {
+        'discard': {'id': id},
+      });
+
   static Future<ImageDiff> _load(
     String repo,
     String file,

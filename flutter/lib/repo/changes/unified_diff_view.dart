@@ -57,6 +57,7 @@ class _Metrics {
     required this.style,
     required this.lineHeight,
     required this.gutter,
+    required this.sign,
     required this.half,
     required this.code,
     required this.text,
@@ -68,6 +69,9 @@ class _Metrics {
 
   /// Width of the line numbers.
   final double gutter;
+
+  /// Width of the + or − before a line.
+  final double sign;
 
   /// Width of the old side; null in one column.
   final double? half;
@@ -84,9 +88,10 @@ class _UnifiedDiffViewState extends State<UnifiedDiffView> {
   /// long are built whole.
   static const int _maxBuiltRows = 300;
 
-  static const double _fontSize = 12;
+  /// Line height as a multiple of the font size.
+  static const double _lineHeight = 22 / 12;
   static const double _minGutterWidth = 44;
-  static const double _signWidth = 16;
+  static const double _minSignWidth = 16;
   static const double _padding = 12;
   static const double _gap = 16;
   static const Radius _radius = Radius.circular(8);
@@ -275,13 +280,14 @@ class _UnifiedDiffViewState extends State<UnifiedDiffView> {
   Widget _rowList(BuildContext context, BranchiColors b, double viewWidth) {
     final diff = widget.diff;
     final wrap = DiffViewOptions.wrapLines.value;
-    final style = b.mono(fontSize: _fontSize, height: 22 / _fontSize);
+    final style = b.mono(fontSize: b.codeFontSize, height: _lineHeight);
     _charWidth = codeCharWidth(context, style);
     final gutter = math.max(
       _minGutterWidth,
       '${diff.lastNumber}'.length * _charWidth + _padding + 6,
     );
-    final margins = gutter + _signWidth + _padding;
+    final sign = math.max(_minSignWidth, _charWidth + 4);
+    final margins = gutter + sign + _padding;
     final border = widget.framed ? 2.0 : 0.0;
 
     double? half = ((viewWidth - border - 1) / 2).floorToDouble();
@@ -311,11 +317,12 @@ class _UnifiedDiffViewState extends State<UnifiedDiffView> {
     }
     final m = _Metrics(
       style: style,
-      lineHeight: (MediaQuery.textScalerOf(context).scale(_fontSize) *
+      lineHeight: (MediaQuery.textScalerOf(context).scale(b.codeFontSize) *
               22 /
-              _fontSize)
+              12)
           .ceilToDouble(),
       gutter: gutter,
+      sign: sign,
       half: half,
       code: code,
       text: code + overflow,
@@ -447,7 +454,7 @@ class _UnifiedDiffViewState extends State<UnifiedDiffView> {
         isBottom: row.isLast,
         child: Padding(
           padding: EdgeInsets.only(
-            left: widget.framed ? _padding : m.gutter + _signWidth,
+            left: widget.framed ? _padding : m.gutter + m.sign,
             right: _padding,
           ),
           child: Row(
@@ -574,7 +581,7 @@ class _UnifiedDiffViewState extends State<UnifiedDiffView> {
         // Copying the diff leaves the numbers out.
         SelectionContainer.disabled(child: gutter),
         SizedBox(
-          width: _signWidth,
+          width: m.sign,
           child: widget.framed && shift == null
               ? signText
               : SelectionContainer.disabled(child: signText),

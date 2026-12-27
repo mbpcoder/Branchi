@@ -260,15 +260,6 @@ typedef _UnstageDart = Pointer<Utf8> Function(
   Pointer<Utf8> filePath,
 );
 
-typedef _RevertFileNative = Pointer<Utf8> Function(
-  Pointer<Utf8> path,
-  Pointer<Utf8> filePath,
-);
-typedef _RevertFileDart = Pointer<Utf8> Function(
-  Pointer<Utf8> path,
-  Pointer<Utf8> filePath,
-);
-
 typedef _WorkingDiffNative = Pointer<Utf8> Function(
   Pointer<Utf8> path,
   Pointer<Utf8> filePath,
@@ -409,13 +400,26 @@ class GitFfi {
         _unstage = lib.lookupFunction<_UnstageNative, _UnstageDart>(
           'branchi_unstage',
         ),
-        _revertFile =
-            lib.lookupFunction<_RevertFileNative, _RevertFileDart>(
-          'branchi_revert_file',
-        ),
-        _discardFiles =
-            lib.lookupFunction<_RevertFileNative, _RevertFileDart>(
+        _discardFiles = lib.lookupFunction<_Strings2, _Strings2>(
           'branchi_discard_files',
+        ),
+        _discards = lib.lookupFunction<_Strings1, _Strings1>(
+          'branchi_discards',
+        ),
+        _discardDiff = lib.lookupFunction<_Strings2, _Strings2>(
+          'branchi_discard_diff',
+        ),
+        _discardFilePatch = lib.lookupFunction<_Strings3, _Strings3>(
+          'branchi_discard_file_patch',
+        ),
+        _restoreDiscard = lib.lookupFunction<_Strings3FlagNative, _Strings3Flag>(
+          'branchi_restore_discard',
+        ),
+        _deleteDiscard = lib.lookupFunction<_Strings2, _Strings2>(
+          'branchi_delete_discard',
+        ),
+        _deleteOldDiscards = lib.lookupFunction<_Strings1, _Strings1>(
+          'branchi_delete_old_discards',
         ),
         _stashes = lib.lookupFunction<_Strings1, _Strings1>(
           'branchi_stashes',
@@ -702,8 +706,13 @@ class GitFfi {
   final _StatusDart _status;
   final _StageDart _stage;
   final _UnstageDart _unstage;
-  final _RevertFileDart _revertFile;
-  final _RevertFileDart _discardFiles;
+  final _Strings2 _discardFiles;
+  final _Strings1 _discards;
+  final _Strings2 _discardDiff;
+  final _Strings3 _discardFilePatch;
+  final _Strings3Flag _restoreDiscard;
+  final _Strings2 _deleteDiscard;
+  final _Strings1 _deleteOldDiscards;
   final _Strings1 _stashes;
   final _Strings2 _stashFiles;
   final _Strings2 _stashSave;
@@ -1212,25 +1221,41 @@ class GitFfi {
     }
   }
 
-  /// Discards working-tree changes to [filePath]. Returns null on success,
-  /// or an error message on failure.
-  String? revertFile(String path, String filePath) {
-    final pathPtr = path.toNativeUtf8();
-    final filePathPtr = filePath.toNativeUtf8();
-    try {
-      return _consumeError(_revertFile(pathPtr, filePathPtr));
-    } finally {
-      malloc.free(pathPtr);
-      malloc.free(filePathPtr);
-    }
-  }
-
   /// Discards working-tree changes to several files; [pathsJson] is a JSON
-  /// array. Returns null on success, or an error message on failure.
+  /// array. Returns the discard's id, null if nothing changed. This and the
+  /// calls about discards below throw a [GitFfiException] on failure.
   String? discardFiles(String path, String pathsJson) => _withStrings(
         [path, pathsJson],
-        (p) => _consumeError(_discardFiles(p[0], p[1])),
+        (p) => _consumeJson(_discardFiles(p[0], p[1])) as String?,
       );
+
+  List<dynamic> discards(String path) =>
+      _withStrings([path], (p) => _consumeJsonList(_discards(p[0])));
+
+  List<dynamic> discardDiff(String path, String id) => _withStrings(
+      [path, id], (p) => _consumeJsonList(_discardDiff(p[0], p[1])));
+
+  String discardFilePatch(String path, String id, String file) => _withStrings(
+      [path, id, file],
+      (p) => _consumeJsonString(_discardFilePatch(p[0], p[1], p[2])));
+
+  /// [filesJson] is a JSON array, or `null` for all files.
+  Map<String, dynamic> restoreDiscard(
+    String path,
+    String id,
+    String filesJson,
+    bool overwrite,
+  ) =>
+      _withStrings(
+        [path, id, filesJson],
+        (p) => _consumeJsonMap(_restoreDiscard(p[0], p[1], p[2], overwrite)),
+      );
+
+  void deleteDiscard(String path, String id) =>
+      _withStrings([path, id], (p) => _orThrow(_deleteDiscard(p[0], p[1])));
+
+  void deleteOldDiscards(String path) =>
+      _withStrings([path], (p) => _orThrow(_deleteOldDiscards(p[0])));
 
   /// Every stash, newest first. This and the calls below throw a
   /// [GitFfiException] on failure unless they return an error message.

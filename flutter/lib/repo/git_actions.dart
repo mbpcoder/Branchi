@@ -508,46 +508,6 @@ class GitActions {
         : GitActionResult.failure(error);
   }
 
-  /// Discards working-tree changes to [filePath].
-  static Future<GitActionResult> revertFile(
-    String path,
-    String filePath,
-  ) async {
-    final ffi = GitFfi.instanceOrNull;
-    if (ffi == null) return const GitActionResult.failure(_missingLibraryError);
-
-    final error = await Isolate.run(() => ffi.revertFile(path, filePath));
-    ActionLog.instance.record(
-      'revert $filePath',
-      success: error == null,
-      detail: error,
-    );
-    return error == null
-        ? const GitActionResult.success()
-        : GitActionResult.failure(error);
-  }
-
-  /// Discards working-tree changes to all of [filePaths]; untracked files
-  /// among them are deleted.
-  static Future<GitActionResult> discardFiles(
-    String path,
-    List<String> filePaths,
-  ) async {
-    final ffi = GitFfi.instanceOrNull;
-    if (ffi == null) return const GitActionResult.failure(_missingLibraryError);
-
-    final pathsJson = jsonEncode(filePaths);
-    final error = await Isolate.run(() => ffi.discardFiles(path, pathsJson));
-    ActionLog.instance.record(
-      'discard ${filePaths.length} files',
-      success: error == null,
-      detail: error,
-    );
-    return error == null
-        ? const GitActionResult.success()
-        : GitActionResult.failure(error);
-  }
-
   /// Commits [paths], or without them the current index, with [message],
   /// using the repository's configured `user.name`/`user.email`.
   static Future<GitActionResult> commit(

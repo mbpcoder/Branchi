@@ -260,7 +260,7 @@ impl GitRepo {
         }
         let index = self.repo.index()?;
         let paths: Vec<&String> = tracked.iter().map(|(p, _)| p).chain(&untracked).collect();
-        self.discard_files(&paths)?;
+        self.drop_changes(&paths)?;
         // A new file that .gitignore matches isn't seen as untracked.
         let workdir = self.repo.workdir().context("repository has no files")?;
         for (path, _) in &tracked {
