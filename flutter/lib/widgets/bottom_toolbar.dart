@@ -114,14 +114,14 @@ class BottomToolbar extends StatelessWidget {
             const SizedBox(width: 8),
             _FooterToggle(
               label: translate('activity'),
-              tooltip: AppShortcuts.label(AppShortcut.activity),
+              tooltip: AppShortcuts.labelOf(context, AppShortcut.activity),
               selected: isLogsOpen,
               onTap: onToggleLogs,
             ),
             const SizedBox(width: 8),
             _FooterToggle(
               label: translate('terminal'),
-              tooltip: AppShortcuts.label(AppShortcut.terminal),
+              tooltip: AppShortcuts.labelOf(context, AppShortcut.terminal),
               selected: isTerminalOpen,
               onTap: onToggleTerminal,
             ),

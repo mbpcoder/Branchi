@@ -9,6 +9,7 @@ pub mod checkout;
 pub mod content_search;
 pub mod credentials;
 pub mod db;
+pub mod discards;
 pub mod ffi;
 pub mod file_history;
 pub mod file_search;
@@ -33,6 +34,7 @@ pub mod ssh;
 pub mod stash;
 pub mod submodules;
 pub mod tags;
+pub mod verify;
 pub mod worktree;
 
 pub fn welcome_message() -> String {

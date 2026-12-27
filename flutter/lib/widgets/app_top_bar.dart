@@ -396,7 +396,7 @@ class _SectionTabs extends StatelessWidget {
     }) {
       final selected = controller.section == section;
       return Tooltip(
-        message: AppShortcuts.label(shortcut),
+        message: AppShortcuts.labelOf(context, shortcut),
         waitDuration: const Duration(milliseconds: 500),
         child: GestureDetector(
         onTap: () => controller.section = section,

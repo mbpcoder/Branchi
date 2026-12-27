@@ -83,6 +83,9 @@ struct Session {
     branch: String,
     /// The mail that left conflicts, counted from 1.
     conflict: Option<usize>,
+    /// The files as that mail has them, as a tree.
+    #[serde(default)]
+    theirs: Option<String>,
 }
 
 /// Uncommitted changes with conflicts, as saved in [`CHANGES`].
@@ -91,6 +94,8 @@ struct PatchedFiles {
     /// Once there is another commit, it's over.
     head: String,
     message: String,
+    /// The files as the patch has them, as a tree.
+    theirs: String,
     /// The files before, with mode and id.
     before: BTreeMap<String, Option<(u32, String)>>,
 }
@@ -415,16 +420,18 @@ impl GitRepo {
             }
         }
 
-        let merged = match self.merge_patch(parts, staged, |change| {
+        let (merged, theirs) = match self.merge_patch(parts, staged, |change| {
             self.store_large_files(change, &|path| self.is_lfs(path))
         })? {
             Applied::Unfit(files) => return Err(unfit(&files, None)),
             Applied::Tree(tree) => {
                 let mut merged = git2::Index::new()?;
                 merged.read_tree(&self.repo.find_tree(tree)?)?;
-                merged
+                (merged, tree)
             }
-            Applied::Conflicts { base, theirs } => self.merge_versions(base, staged, theirs)?,
+            Applied::Conflicts { base, theirs } => {
+                (self.merge_versions(base, staged, theirs)?, theirs)
+            }
         };
         let change = self.difference(staged, &merged)?;
         let mut index = index.into_inner();
@@ -462,6 +469,7 @@ impl GitRepo {
         let note = PatchedFiles {
             head: self.current_commit(),
             message,
+            theirs: theirs.to_string(),
             before: before.collect(),
         };
         fs::write(self.changes_file(), serde_json::to_string(&note)?)?;
@@ -736,6 +744,7 @@ impl GitRepo {
             orig_head: orig_head.to_string(),
             branch: head.symbolic_target().unwrap_or("HEAD").to_string(),
             conflict: None,
+            theirs: None,
         };
         // From here on there is something to abort.
         self.start_session(&session, &mails, orig_head)?;
@@ -842,6 +851,7 @@ impl GitRepo {
         remove_file(self.repo.path().join("MERGE_MSG"))?;
         picked?;
         session.conflict = Some(number);
+        session.theirs = Some(theirs.tree_id().to_string());
         self.save_session(&session, Some(part), number)?;
         Ok(MergeOutcome {
             result: MergeResult::Conflicts,
@@ -1104,6 +1114,25 @@ impl GitRepo {
         }
         fs::remove_dir_all(self.session_dir())?;
         Ok(())
+    }
+
+    /// The files as the patch in progress has them, if there is one: those
+    /// are not the user's work.
+    pub(crate) fn tree_of_patch(&self) -> Option<git2::Tree<'_>> {
+        let theirs = match self.is_applying_commits() {
+            true => self.session().ok()?.theirs?,
+            false => self.patched_files()?.theirs,
+        };
+        self.repo.find_tree(Oid::from_str(&theirs).ok()?).ok()
+    }
+
+    /// Whether aborting would put back or delete `path`, also if git doesn't
+    /// track it any more.
+    pub(crate) fn is_patched_file(&self, path: &str) -> bool {
+        !self.is_applying_commits()
+            && self
+                .patched_files()
+                .is_some_and(|note| note.before.contains_key(path))
     }
 
     /// Undoes whichever of the two is in progress.

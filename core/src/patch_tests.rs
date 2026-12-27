@@ -574,6 +574,43 @@ fn commits_made_meanwhile_are_not_lost() {
     assert_eq!(subjects(&f, "b"), "Three By hand One Mine first");
 }
 
+#[test]
+fn aborting_and_skipping_keep_only_what_was_edited() {
+    let f = Fixture::new();
+    conflicting_change(&f);
+    let discards = || f.repo("b").discards().unwrap();
+    f.apply(false).unwrap();
+    f.repo("b").abort_merge().unwrap();
+    assert!(discards().is_empty(), "{:?}", discards());
+
+    f.apply(false).unwrap();
+    f.write("b", "lines.txt", "by hand\n");
+    // Not staged any more, but aborting deletes it.
+    f.git("b", &["rm", "-q", "--cached", "new/two.txt"]);
+    f.write("b", "new/two.txt", "mine\n");
+    f.repo("b").abort_merge().unwrap();
+    assert!(!f.path("b/new").exists());
+    let list = discards();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].names, ["lines.txt", "new/two.txt"]);
+    f.git("b", &["reset", "-q", "--hard"]);
+
+    for skip in [true, false] {
+        f.apply(true).unwrap();
+        let finish = || match skip {
+            true => f.repo("b").skip_rebase_commit().map(|_| ()),
+            false => f.repo("b").abort_merge(),
+        };
+        finish().unwrap();
+        assert_eq!(discards().len(), 1);
+    }
+    f.apply(true).unwrap();
+    f.write("b", "lines.txt", "by hand\n");
+    f.repo("b").skip_rebase_commit().unwrap();
+    assert_eq!(discards().len(), 2);
+    assert_eq!(discards()[0].names, ["lines.txt"]);
+}
+
 /// Another repository with other lines, so nothing can be merged.
 fn unrelated(f: &Fixture) {
     fs::remove_dir_all(f.path("b")).unwrap();

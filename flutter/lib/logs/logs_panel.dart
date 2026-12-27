@@ -53,7 +53,7 @@ class PanelHideButton extends StatelessWidget {
     required this.onPressed,
   });
 
-  /// The panel's shortcut, e.g. "Alt+F12".
+  /// The panel's shortcut, e.g. "Alt+F12"; empty without one.
   final String tooltip;
   final VoidCallback onPressed;
 
@@ -63,7 +63,7 @@ class PanelHideButton extends StatelessWidget {
     return Padding(
       padding: const EdgeInsetsDirectional.only(end: 8),
       child: IconButton(
-        tooltip: '${translate('hide_panel')} ($tooltip)',
+        tooltip: AppShortcuts.hint(translate('hide_panel'), tooltip),
         icon: Icon(Icons.remove, size: 16, color: b.muted),
         constraints: const BoxConstraints.tightFor(width: 26, height: 26),
         padding: EdgeInsets.zero,
@@ -150,7 +150,7 @@ class _LogsPanelState extends State<LogsPanel> {
                       ),
                     ),
                     PanelHideButton(
-                      tooltip: AppShortcuts.label(AppShortcut.activity),
+                      tooltip: AppShortcuts.labelOf(context, AppShortcut.activity),
                       onPressed: widget.onHide,
                     ),
                   ],

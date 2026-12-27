@@ -17,6 +17,8 @@ class ChangesSwitch extends StatelessWidget {
     required this.showStashes,
     required this.onChanged,
     required this.onStash,
+    this.showDiscards = false,
+    this.onShowDiscards,
   });
 
   final int files;
@@ -27,11 +29,15 @@ class ChangesSwitch extends StatelessWidget {
   /// Null when there is nothing to stash.
   final VoidCallback? onStash;
 
+  /// Whether the recent discards are shown instead of either.
+  final bool showDiscards;
+  final VoidCallback? onShowDiscards;
+
   @override
   Widget build(BuildContext context) {
     final b = context.branchi;
     Widget segment(String label, int count, bool stashes) {
-      final selected = stashes == showStashes;
+      final selected = !showDiscards && stashes == showStashes;
       return InkWell(
         onTap: () => onChanged(stashes),
         borderRadius: BorderRadius.circular(6),
@@ -78,15 +84,43 @@ class ChangesSwitch extends StatelessWidget {
               ),
             ),
           ),
-          const Spacer(),
-          TextButton.icon(
-            onPressed: onStash,
-            icon: const Icon(Icons.inventory_2_outlined, size: 14),
-            label: Text(translate('stash_button')),
-            style: TextButton.styleFrom(
-              textStyle: const TextStyle(fontSize: 12),
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              minimumSize: const Size(0, 28),
+          Expanded(
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                if (onShowDiscards != null)
+                  IconButton(
+                    tooltip: translate('discards_title'),
+                    isSelected: showDiscards,
+                    icon: Icon(
+                      Icons.restore,
+                      size: 16,
+                      color: showDiscards ? b.accent : b.muted,
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    constraints:
+                        const BoxConstraints(minWidth: 28, minHeight: 28),
+                    padding: EdgeInsets.zero,
+                    onPressed: onShowDiscards,
+                  ),
+                // Gives way first where the words are long.
+                Flexible(
+                  child: TextButton.icon(
+                    onPressed: onStash,
+                    icon: const Icon(Icons.inventory_2_outlined, size: 14),
+                    label: Text(
+                      translate('stash_button'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    style: TextButton.styleFrom(
+                      textStyle: const TextStyle(fontSize: 12),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      minimumSize: const Size(0, 28),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ],

@@ -621,7 +621,7 @@ uid:e::::1::3::Expired <me@example.com>::::::::::0:
 
 /// With the real programs; skipped where one is missing.
 #[cfg(all(test, unix))]
-mod program_tests {
+pub(crate) mod program_tests {
     use super::*;
     use crate::interactive_rebase::InteractiveRebase;
     use crate::merge::{MergeMode, MergeResult};
@@ -630,11 +630,11 @@ mod program_tests {
     use std::process::Command;
     use std::sync::{Arc, Mutex};
 
-    struct Fixture {
+    pub(crate) struct Fixture {
         // Files besides the repository, e.g. keys.
-        side: tempfile::TempDir,
+        pub(crate) side: tempfile::TempDir,
         dir: tempfile::TempDir,
-        repo: GitRepo,
+        pub(crate) repo: GitRepo,
         gpg: bool,
     }
 
@@ -671,7 +671,7 @@ mod program_tests {
             fixture
         }
 
-        fn ssh(passphrase: &str) -> Option<Self> {
+        pub(crate) fn ssh(passphrase: &str) -> Option<Self> {
             if !runs("ssh-keygen", &["-?"]) || !runs("git", &["--version"]) {
                 return None;
             }
@@ -692,7 +692,7 @@ mod program_tests {
             Some(fixture)
         }
 
-        fn gpg() -> Option<Self> {
+        pub(crate) fn gpg() -> Option<Self> {
             if !runs("gpg", &["--version"]) || !runs("git", &["--version"]) {
                 return None;
             }
@@ -722,11 +722,11 @@ mod program_tests {
             Some(fixture)
         }
 
-        fn key(&self) -> String {
+        pub(crate) fn key(&self) -> String {
             self.side.path().join("key").to_str().unwrap().to_string()
         }
 
-        fn set(&self, name: &str, value: &str) {
+        pub(crate) fn set(&self, name: &str, value: &str) {
             let mut config = self.repo.local_config().unwrap();
             config.set_str(name, value).unwrap();
         }
@@ -744,7 +744,7 @@ mod program_tests {
             fs::write(self.dir.path().join(name), text).unwrap();
         }
 
-        fn commit(&self, name: &str, text: &str) -> String {
+        pub(crate) fn commit(&self, name: &str, text: &str) -> String {
             self.write(name, text);
             self.repo.stage(name).unwrap();
             self.repo.commit_with_configured_identity(name).unwrap()
@@ -754,7 +754,7 @@ mod program_tests {
             self.repo.resolve_commit("HEAD").unwrap()
         }
 
-        fn git(&self, args: &[&str]) -> (bool, String) {
+        pub(crate) fn git(&self, args: &[&str]) -> (bool, String) {
             let output = Command::new("git")
                 .env("GIT_CONFIG_GLOBAL", "/dev/null")
                 .env("GIT_CONFIG_NOSYSTEM", "1")

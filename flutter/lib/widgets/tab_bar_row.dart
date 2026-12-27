@@ -31,6 +31,7 @@ class TabBarRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final b = context.branchi;
+    AppShortcuts.watch(context);
     // The "add tab" button is the list's last item, so it sits right
     // after the last open tab and scrolls with the tabs.
     final list = SizedBox(

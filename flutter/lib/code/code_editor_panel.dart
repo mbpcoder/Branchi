@@ -663,7 +663,7 @@ class CodeEditorPanelState extends State<CodeEditorPanel> {
       ...baseCodeTheme,
       'root': TextStyle(color: c.fg),
     };
-    const codeFontSize = 13.0;
+    final codeFontSize = c.editorFontSize;
     final gutterStyle = c.mono(fontSize: codeFontSize, color: c.muted);
 
     return ColoredBox(
@@ -809,9 +809,9 @@ class CodeEditorPanelState extends State<CodeEditorPanel> {
                   padding: const EdgeInsets.fromLTRB(0, 16, 16, 16),
                   style: CodeEditorStyle(
                     fontSize: codeFontSize,
-                    fontFamily: kMonoFontFamily,
-                    fontFamilyFallback: kMonoFontFallback,
-                    fontHeight: 22 / codeFontSize,
+                    fontFamily: c.monoFontFamily,
+                    fontFamilyFallback: c.monoFontFallback,
+                    fontHeight: 22 / 13,
                     textColor: c.fg,
                     hintTextColor: c.muted,
                     backgroundColor: c.bg,
@@ -833,10 +833,12 @@ class CodeEditorPanelState extends State<CodeEditorPanel> {
                       (context, editingController, chunkController, notifier) {
                     return Row(
                       children: [
-                        SizedBox(
-                          width: 52,
+                        // Wider for long numbers in a large font.
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(minWidth: 52),
                           child: Align(
                             alignment: AlignmentDirectional.centerEnd,
+                            widthFactor: 1,
                             child: DefaultCodeLineNumber(
                               controller: editingController,
                               notifier: notifier,

@@ -469,6 +469,7 @@ class _CommitTile extends StatelessWidget {
                   _TagChip(tags: tags),
                 ],
                 const SizedBox(width: 12),
+                if (commit.signed) const _SignedIcon(),
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
                   child: Text(
@@ -483,6 +484,25 @@ class _CommitTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// On a commit with a signature, which hasn't been checked: anybody can make
+/// one. The commit's details tell more.
+class _SignedIcon extends StatelessWidget {
+  const _SignedIcon();
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsetsDirectional.only(top: 3, end: 6),
+        child: Tooltip(
+          message: translate('signature_signed'),
+          child: Icon(
+            Icons.draw_outlined,
+            size: 12,
+            color: context.branchi.muted,
+          ),
+        ),
+      );
 }
 
 /// "v1.2" on a tagged commit, or "v1.2 +1" with several tags.
