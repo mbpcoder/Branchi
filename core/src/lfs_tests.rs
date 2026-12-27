@@ -212,7 +212,7 @@ fn checkouts_bring_the_content() {
     f.repo().checkout_detached("main").unwrap();
     assert_eq!(f.read("r", "a.bin"), "two");
     f.write("a.bin", "changed");
-    f.repo().revert_file("a.bin").unwrap();
+    f.repo().discard_files(&["a.bin"]).unwrap();
     assert_eq!(f.read("r", "a.bin"), "two");
     f.check();
 }
@@ -231,7 +231,7 @@ fn stashes_and_merges() {
     };
     f.repo().stash_apply(&id, true).unwrap();
     assert_eq!(f.read("r", "a.bin"), "stashed");
-    f.repo().revert_file("a.bin").unwrap();
+    f.repo().discard_files(&["a.bin"]).unwrap();
 
     f.repo().checkout_branch("old").unwrap();
     f.commit("b.bin", "bee");
@@ -334,7 +334,7 @@ fn without_lfs_only_changed_files_are_refused() {
     assert_eq!(f.read("r", "a.bin"), "three");
     let error = format!("{:#}", f.repo().push("main", None).unwrap_err());
     assert!(error.contains("Git LFS isn't installed"), "{error}");
-    f.repo().revert_file("a.bin").unwrap();
+    f.repo().discard_files(&["a.bin"]).unwrap();
     assert_eq!(f.read("r", "a.bin"), "two");
     PRETEND_MISSING.set(false);
     f.check();

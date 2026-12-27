@@ -517,25 +517,9 @@ pub unsafe extern "C" fn branchi_unstage(
     result_to_c_string(result)
 }
 
-/// Discards working-tree changes to `file_path` in the repository at
-/// `path`, restoring it to the version in the index.
-///
-/// # Safety
-/// `path` and `file_path` must be valid, NUL-terminated UTF-8 C strings that
-/// outlive the call.
-#[no_mangle]
-pub unsafe extern "C" fn branchi_revert_file(
-    path: *const c_char,
-    file_path: *const c_char,
-) -> *mut c_char {
-    let path = c_str_to_string(path);
-    let file_path = c_str_to_string(file_path);
-    let result = GitRepo::open(&path).and_then(|repo| repo.revert_file(&file_path));
-    result_to_c_string(result)
-}
-
 /// Discards working-tree changes to several files at once. `paths` is a
-/// JSON array; see [`GitRepo::discard_files`].
+/// JSON array; see [`GitRepo::discard_files`]. Returns `{"ok": id}`, null if
+/// nothing changed, or `{"error": "..."}`.
 ///
 /// # Safety
 /// `path` and `paths` must be valid, NUL-terminated UTF-8 C strings that
@@ -545,12 +529,92 @@ pub unsafe extern "C" fn branchi_discard_files(
     path: *const c_char,
     paths: *const c_char,
 ) -> *mut c_char {
-    let path = c_str_to_string(path);
     let paths = c_str_to_string(paths);
-    let result = serde_json::from_str::<Vec<String>>(&paths)
-        .map_err(anyhow::Error::from)
-        .and_then(|paths| GitRepo::open(&path)?.discard_files(&paths));
-    result_to_c_string(result)
+    json_result(path, |repo| {
+        repo.discard_files(&parse_json::<Vec<String>>(&paths)?)
+    })
+}
+
+/// The recent discards, newest first: `{"ok": [Discard]}` or
+/// `{"error": "..."}`.
+///
+/// # Safety
+/// `path` must be a valid, NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_discards(path: *const c_char) -> *mut c_char {
+    json_result(path, |repo| repo.discards())
+}
+
+/// The files of discard `id`, like [`branchi_commit_diff`].
+///
+/// # Safety
+/// `path` and `id` must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_discard_diff(
+    path: *const c_char,
+    id: *const c_char,
+) -> *mut c_char {
+    let id = c_str_to_string(id);
+    json_result(path, |repo| repo.discard_diff(&id))
+}
+
+/// A patch that [`branchi_discard_diff`] left out: `{"ok": text}` or
+/// `{"error": "..."}`.
+///
+/// # Safety
+/// All arguments must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_discard_file_patch(
+    path: *const c_char,
+    id: *const c_char,
+    file: *const c_char,
+) -> *mut c_char {
+    let (id, file) = (c_str_to_string(id), c_str_to_string(file));
+    json_result(path, |repo| repo.discard_file_patch(&id, &file))
+}
+
+/// Restores discard `id`; `files` is a JSON array, or null for all. Returns
+/// `{"ok": RestoredDiscard}` or `{"error": "..."}`; see
+/// [`GitRepo::restore_discard`].
+///
+/// # Safety
+/// `path`, `id` and `files` must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_restore_discard(
+    path: *const c_char,
+    id: *const c_char,
+    files: *const c_char,
+    overwrite: bool,
+) -> *mut c_char {
+    let (id, files) = (c_str_to_string(id), c_str_to_string(files));
+    json_result(path, |repo| {
+        let files: Option<Vec<String>> = parse_json(&files)?;
+        repo.restore_discard(&id, files.as_deref(), overwrite)
+    })
+}
+
+/// Deletes discard `id`.
+///
+/// # Safety
+/// `path` and `id` must be valid, NUL-terminated UTF-8 C strings.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_delete_discard(
+    path: *const c_char,
+    id: *const c_char,
+) -> *mut c_char {
+    let path = c_str_to_string(path);
+    let id = c_str_to_string(id);
+    result_to_c_string(GitRepo::open(&path).and_then(|repo| repo.delete_discard(&id)))
+}
+
+/// Deletes the discards that are too old to keep.
+///
+/// # Safety
+/// `path` must be a valid, NUL-terminated UTF-8 C string.
+#[no_mangle]
+pub unsafe extern "C" fn branchi_delete_old_discards(path: *const c_char) -> *mut c_char {
+    let path = c_str_to_string(path);
+    result_to_c_string(GitRepo::open(&path).and_then(|repo| repo.delete_old_discards()))
 }
 
 /// Commits the current index in the repository at `path` with `message`,

@@ -210,7 +210,7 @@ impl GitRepo {
 
         self.repo
             .reset(head.as_object(), git2::ResetType::Mixed, None)?;
-        self.discard_files(&paths)?;
+        self.drop_changes(&paths)?;
         self.repo.cleanup_state()?;
         Ok(())
     }

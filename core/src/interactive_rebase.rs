@@ -852,7 +852,7 @@ impl GitRepo {
         let mut index = self.repo.index()?;
         index.read_tree(&head.tree()?)?;
         index.write()?;
-        self.discard_files(&paths)
+        self.drop_changes(&paths)
     }
 }
 
