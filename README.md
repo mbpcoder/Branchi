@@ -87,6 +87,8 @@ That is what Branchi is being built for.
 - Check out any commit or tag, with a warning before commits on no branch
   are lost
 - Interactive rebase: squash, reorder, reword, edit or drop commits
+- Patches: save commits or uncommitted changes as files that `git am` and
+  `git apply` take, and apply such files as commits or as changes
 - Tags: create, push and delete them
 - Branches grouped into folders (`feature/`, `hotfix/`, …) and a separate
   Remote section with each remote (`origin`, `upstream`, …) on its own
@@ -250,6 +252,26 @@ the ticked files, with or without new files. Switch from **Files** to
 **Stashes** to see what each one holds and apply, pop or drop it, or create a
 branch from it. A stash never overwrites a file you have changed since:
 Branchi stops and names the file.
+
+### Patches
+Right-click a commit in **History**, or several selected ones, and choose **Save
+as patch…** for a file with a mail for each commit, oldest first, like
+`git format-patch --stdout`. Merges and empty commits are left out, as no patch
+can hold them. The patches button above the files in **Changes** saves the ticked,
+staged or unstaged changes, new and binary files included; right-click a file for
+only that one.
+
+**Apply patch…** behind the same button shows what is in a patch file before it
+touches anything. Apply it as uncommitted changes or, if it has commits, as
+commits with their author, date and message, like `git am`. Where the lines don't
+fit but the repository has the versions the patch was made from, Branchi merges,
+and you resolve conflicts in **Changes** and go on, skip or abort, there or with
+`git am` in a terminal. Otherwise nothing is changed, and you see which files
+don't fit. Patches that reach outside the repository, into `.git` or through a
+link are refused.
+
+If a saved commit has files with Windows line endings, its file is encoded so that
+`git am` keeps them; `git apply` can't read that one.
 
 ### Interactive rebase
 Right-click a commit in **History** and choose **Interactive rebase from

@@ -27,6 +27,8 @@ import 'changes/commit_selection.dart';
 import 'changes/discard_dialog.dart';
 import 'models.dart';
 import 'panel_layout_store.dart';
+import 'patches/apply_patch_dialog.dart';
+import 'patches/patches.dart';
 import 'repo_controller.dart';
 import 'confirm_dialog.dart';
 import 'stash/stash.dart';
@@ -556,6 +558,15 @@ class RepositoryViewState extends State<RepositoryView> {
             child: Text(translate('irebase_menu')),
           ),
         PopupMenuItem(value: 'tag', child: Text(translate('commit_new_tag'))),
+        // A merge has no patch.
+        if (selected.any((c) => !c.isMergeCommit))
+          PopupMenuItem(
+            value: 'patch',
+            child: Text(selected.length == 1
+                ? translate('patch_save')
+                : translate('patch_save_count')
+                    .replaceAll('{count}', '${selected.length}')),
+          ),
         if (history != null)
           PopupMenuItem(
             value: 'whole',
@@ -600,6 +611,11 @@ class RepositoryViewState extends State<RepositoryView> {
         await _rebaseInteractively(commit);
       case 'tag':
         await _createTag(commit);
+      case 'patch':
+        await _savePatch(
+          patchNameOfCommits(widget.path, selected),
+          (file) => PatchActions.saveCommits(widget.path, selected, file),
+        );
       case 'whole':
         _closeFileHistory(select: commit);
     }
@@ -710,6 +726,44 @@ class RepositoryViewState extends State<RepositoryView> {
     if (!mounted || result == null) return;
     if (!result.isSuccess) _showError(result.error!);
     await _loadRepository(showSpinner: false);
+  }
+
+  /// Asks where to save a patch called [name], and says how that went.
+  /// [save] returns how many commits had to be left out.
+  Future<void> _savePatch(
+    String name,
+    Future<int> Function(String file) save,
+  ) async {
+    final file = await PatchActions.pickTarget(name);
+    if (file == null) return;
+    String message;
+    try {
+      final leftOut = await save(file);
+      message = translate(leftOut == 0 ? 'patch_saved' : 'patch_saved_without')
+          .replaceAll('{count}', '$leftOut')
+          .replaceAll('{file}', p.basename(file));
+    } on GitFfiException catch (e) {
+      message = e.message;
+    }
+    if (!mounted) return;
+    _showError(message);
+    // It may have been saved in the repository.
+    await _loadStatus();
+  }
+
+  Future<void> _applyPatch() async {
+    final outcome = await pickAndApplyPatch(
+      context,
+      repo: widget.path,
+      branch: _controller.currentBranch,
+    );
+    if (!mounted || outcome == null) return;
+    if (!_isStopped(outcome)) {
+      _showError(translate(outcome.result == 'up_to_date'
+          ? 'commit_already_applied'
+          : 'patch_applied'));
+    }
+    await Future.wait([_loadStatus(), _loadRepository(showSpinner: false)]);
   }
 
   Future<bool> _amend(
@@ -1019,13 +1073,13 @@ class RepositoryViewState extends State<RepositoryView> {
       if (!mounted) return false;
       _showError(e.message);
       // It may have got further before that.
-      await _loadStatus();
+      await Future.wait([_loadStatus(), _loadRepository(showSpinner: false)]);
       return false;
     }
   }
 
   Future<bool> _commit(String message, CommitPaths? paths) async {
-    if (_mergeState?.isRebase ?? false) return _continueRebase(message);
+    if (_mergeState?.isReplaying ?? false) return _continueRebase(message);
     final result = await runCommit(
       context,
       (skipHooks, unsigned) => GitActions.commit(
@@ -1359,6 +1413,14 @@ class RepositoryViewState extends State<RepositoryView> {
         onSkipRebaseCommit: () async {
           await _continueRebase(null, skip: true);
         },
+        onKeepPatch: () async {
+          await _continueRebase(null);
+        },
+        onApplyPatch: () => unawaited(_applyPatch()),
+        onSavePatch: (changes) => unawaited(_savePatch(
+          patchNameOfChanges(widget.path, changes.paths),
+          (file) => PatchActions.saveChanges(widget.path, changes, file),
+        )),
         loadDiff: (entry, {required staged}) =>
             GitActions.workingDiff(widget.path, entry.path, staged: staged),
         loadImages: (entry, {required staged}) =>

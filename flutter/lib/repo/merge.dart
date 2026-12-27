@@ -41,13 +41,15 @@ class MergePreview {
   final bool rewritesPushed;
 }
 
-/// A merge, rebase, revert or cherry-pick that stopped on conflicts.
+/// A merge, rebase, revert, cherry-pick or patch that stopped on conflicts.
 class MergeState {
   MergeState.fromJson(Map<String, dynamic> json)
       : isSquash = json['kind'] == 'squash',
         isRebase = json['kind'] == 'rebase',
         isRevert = json['kind'] == 'revert',
         isCherryPick = json['kind'] == 'cherry_pick',
+        isPatch = json['kind'] == 'patch',
+        isPatchCommits = json['kind'] == 'patch_commits',
         message = json['message'] as String,
         conflicts = (json['conflicts'] as List).cast<String>(),
         branch = json['branch'] as String?,
@@ -55,18 +57,26 @@ class MergeState {
         step = json['step'] as int? ?? 0,
         total = json['total'] as int? ?? 0,
         isInteractive = json['interactive'] as bool? ?? false,
-        isEditing = json['editing'] as bool? ?? false;
+        isEditing = json['editing'] as bool? ?? false,
+        isUnapplied = json['unapplied'] as bool? ?? false;
 
   final bool isSquash;
   final bool isRebase;
   final bool isRevert;
   final bool isCherryPick;
 
+  /// A patch applied as uncommitted changes, or patches as commits.
+  final bool isPatch;
+  final bool isPatchCommits;
+
   /// Whether finishing it makes an ordinary commit, which needs a change.
-  bool get needsChange => isSquash || isRevert || isCherryPick;
+  bool get needsChange => isSquash || isRevert || isCherryPick || isPatch;
+
+  /// Whether it goes through commits, to be continued or skipped.
+  bool get isReplaying => isRebase || isPatchCommits;
 
   /// Rebase only: the branch being rebased, its new base, and the commit
-  /// being replayed (1-based) of [total].
+  /// being replayed (1-based) of [total]. Patches have the numbers too.
   final String? branch;
   final String? onto;
   final int step;
@@ -75,6 +85,9 @@ class MergeState {
 
   /// An interactive rebase stopped so the last commit can be amended.
   final bool isEditing;
+
+  /// The patch isn't in the files: it didn't fit, or couldn't be signed.
+  final bool isUnapplied;
   final String message;
   final List<String> conflicts;
 }

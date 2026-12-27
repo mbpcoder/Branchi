@@ -95,8 +95,9 @@ pub struct MergeState {
     /// The commit message the merge will be finished with.
     pub message: String,
     pub conflicts: Vec<String>,
-    /// For a rebase (or patches, without the names): the branch being rebased, what it's rebased onto, and
+    /// For a rebase: the branch being rebased, what it's rebased onto, and
     /// which of its commits is being replayed (1-based) out of how many.
+    /// Patches have the numbers too.
     pub branch: Option<String>,
     pub onto: Option<String>,
     pub step: usize,
@@ -104,6 +105,8 @@ pub struct MergeState {
     pub interactive: bool,
     /// An interactive rebase stopped so the last commit can be amended.
     pub editing: bool,
+    /// A patch that isn't in the files, as it didn't fit or wasn't signed.
+    pub unapplied: bool,
 }
 
 const SQUASH_MSG: &str = "SQUASH_MSG";
@@ -313,6 +316,7 @@ impl GitRepo {
             total: 0,
             interactive: false,
             editing: false,
+            unapplied: false,
         }))
     }
 
@@ -658,6 +662,7 @@ impl GitRepo {
             total,
             interactive: false,
             editing: false,
+            unapplied: false,
         }))
     }
 

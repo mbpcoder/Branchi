@@ -727,6 +727,7 @@ impl GitRepo {
             total: read("end").parse().unwrap_or(0),
             interactive: true,
             editing: false,
+            unapplied: false,
         };
         let ours = match self.progress() {
             Ok(progress) if !self.continued_elsewhere(&progress)? => Some(progress),

@@ -15,6 +15,8 @@ import 'commit_actions.dart';
 import 'image_diff.dart';
 import 'merge.dart';
 import 'models.dart';
+import 'patches/patch_menu_button.dart';
+import 'patches/patches.dart';
 import 'path_tree.dart';
 
 /// Status bar shown at the top of the commit-log column: summarizes the
@@ -108,6 +110,9 @@ class WorkingChangesDetail extends StatefulWidget {
     this.onResolveConflict,
     this.onAbortMerge,
     this.onSkipRebaseCommit,
+    this.onKeepPatch,
+    this.onApplyPatch,
+    this.onSavePatch,
     this.lastCommit,
     this.onAmend,
     this.draft,
@@ -194,6 +199,14 @@ class WorkingChangesDetail extends StatefulWidget {
   final Future<void> Function(String file, String side)? onResolveConflict;
   final Future<void> Function()? onAbortMerge;
   final Future<void> Function()? onSkipRebaseCommit;
+
+  /// Finishes a patch without a commit.
+  final Future<void> Function()? onKeepPatch;
+
+  final VoidCallback? onApplyPatch;
+
+  /// Saves changes as a patch file; null hides everything about patches.
+  final ValueChanged<ChangesToSave>? onSavePatch;
 
   @override
   State<WorkingChangesDetail> createState() => _WorkingChangesDetailState();
@@ -543,6 +556,10 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
   /// Text of the Commit button while a merge, squash or rebase waits.
   String _finishLabel(MergeState merge) => translate(merge.isRebase
       ? 'rebase_continue'
+      : merge.isPatchCommits
+      ? 'patch_continue'
+      : merge.isPatch
+      ? 'patch_finish'
       : merge.isSquash
           ? 'merge_finish_squash'
           : merge.isRevert
@@ -671,6 +688,8 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
             entry.staged != FileChangeStatus.deleted &&
             entry.unstaged != FileChangeStatus.deleted)
           PopupMenuItem(value: 'lfs', child: Text(translate('lfs_track_file'))),
+        if (widget.onSavePatch != null)
+          PopupMenuItem(value: 'patch', child: Text(translate('patch_save'))),
         if (ticked.length > 1)
           PopupMenuItem(
             value: 'discard_selected',
@@ -688,6 +707,15 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
         widget.onShowHistory!(entry);
       case 'lfs':
         widget.onTrackInLfs!(entry);
+      case 'patch':
+        // What its diff shows.
+        widget.onSavePatch!((
+          paths: CommitPaths(
+            staged: [if (staged) entry.path],
+            worktree: [if (!staged) entry.path],
+          ),
+          unstagedOnly: !staged,
+        ));
       case 'stage':
         await widget.onStage(entry);
       case 'unstage':
@@ -797,7 +825,11 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
           _MergeBanner(
             state: merge,
             onAbort: busy ? null : widget.onAbortMerge,
-            onSkip: busy || !merge.isRebase ? null : widget.onSkipRebaseCommit,
+            onSkip:
+                busy || !merge.isReplaying ? null : widget.onSkipRebaseCommit,
+            onKeep: busy || !merge.isPatch || merge.conflicts.isNotEmpty
+                ? null
+                : widget.onKeepPatch,
           ),
           if (merge.conflicts.isNotEmpty) ...[
             _SectionHeader(
@@ -902,6 +934,17 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
             onTap: () => widget.onShowIgnoredChanged(!widget.showIgnored),
           ),
           const SizedBox(width: 4),
+          if (widget.onSavePatch != null) ...[
+            PatchMenuButton(
+              status: widget.status,
+              ticked: _commitPaths,
+              onApply: widget.mergeState == null && !_isCommitting
+                  ? widget.onApplyPatch
+                  : null,
+              onSave: widget.onSavePatch!,
+            ),
+            const SizedBox(width: 4),
+          ],
           _IconAction(
             icon: Icons.refresh,
             tooltip: translate('changes_refresh'),
@@ -1154,7 +1197,7 @@ class _WorkingChangesDetailState extends State<WorkingChangesDetail> {
                   onPressed: canCommit &&
                           widget.canPush &&
                           _amending == null &&
-                          !(merge?.isRebase ?? false)
+                          !(merge?.isReplaying ?? false)
                       ? () => _commit(push: true)
                       : null,
                   child: Text(translate('changes_commit_and_push')),
@@ -1370,13 +1413,17 @@ class _MergeBanner extends StatelessWidget {
     required this.state,
     required this.onAbort,
     required this.onSkip,
+    required this.onKeep,
   });
 
   final MergeState state;
   final Future<void> Function()? onAbort;
 
-  /// Rebase only: drop the commit being replayed.
+  /// Rebase and patches only: drop the commit being replayed.
   final Future<void> Function()? onSkip;
+
+  /// A patch without commits only: leave the files as they are now.
+  final Future<void> Function()? onKeep;
 
   @override
   Widget build(BuildContext context) {
@@ -1388,6 +1435,13 @@ class _MergeBanner extends StatelessWidget {
             .replaceAll('{onto}', state.onto ?? '?')
             .replaceAll('{step}', '${state.step}')
             .replaceAll('{total}', '${state.total}')
+        : state.isPatchCommits
+        ? translate('patch_commits_banner')
+            .replaceAll('{step}', '${state.step}')
+            .replaceAll('{total}', '${state.total}')
+            .replaceAll('{message}', state.message.split('\n').first)
+        : state.isPatch
+        ? translate('patch_banner')
         : state.isCherryPick
             ? translate('cherry_pick_banner')
                 .replaceAll('{message}', state.message.split('\n').first)
@@ -1409,13 +1463,15 @@ class _MergeBanner extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 1),
                 child: Icon(
-                  state.isEditing
+                  state.isEditing || state.isUnapplied
                       ? Icons.pause_circle_outline
                       : count == 0
                       ? Icons.check_circle_outline
                       : Icons.warning_amber,
                   size: 16,
-                  color: count == 0 && !state.isEditing ? b.add : b.mod,
+                  color: count == 0 && !state.isEditing && !state.isUnapplied
+                      ? b.add
+                      : b.mod,
                 ),
               ),
               const SizedBox(width: 10),
@@ -1436,6 +1492,8 @@ class _MergeBanner extends StatelessWidget {
                     Text(
                       state.isEditing
                           ? translate('irebase_editing')
+                          : state.isUnapplied
+                          ? translate('patch_unapplied')
                           : count == 0
                           ? translate('merge_all_resolved')
                           : translate('merge_conflicts_left')
@@ -1450,12 +1508,24 @@ class _MergeBanner extends StatelessWidget {
           Wrap(
             alignment: WrapAlignment.end,
             children: [
-              if (state.isRebase && !state.isEditing)
+              if (state.isReplaying && !state.isEditing)
                 Tooltip(
-                  message: translate('rebase_skip_tip'),
+                  message: translate(
+                    state.isRebase ? 'rebase_skip_tip' : 'patch_skip_tip',
+                  ),
                   child: TextButton(
                     onPressed: onSkip == null ? null : () => onSkip!(),
-                    child: Text(translate('rebase_skip')),
+                    child: Text(translate(
+                      state.isRebase ? 'rebase_skip' : 'patch_skip',
+                    )),
+                  ),
+                ),
+              if (state.isPatch)
+                Tooltip(
+                  message: translate('patch_keep_tip'),
+                  child: TextButton(
+                    onPressed: onKeep == null ? null : () => onKeep!(),
+                    child: Text(translate('patch_keep')),
                   ),
                 ),
               TextButton(
@@ -1463,6 +1533,8 @@ class _MergeBanner extends StatelessWidget {
                 style: TextButton.styleFrom(foregroundColor: b.del),
                 child: Text(translate(state.isRebase
                     ? 'rebase_abort'
+                    : state.isPatch || state.isPatchCommits
+                    ? 'patch_abort'
                     : state.isSquash
                         ? 'merge_abort_squash'
                         : state.isRevert

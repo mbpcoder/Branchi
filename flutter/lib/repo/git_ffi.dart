@@ -610,6 +610,12 @@ class GitFfi {
             lib.lookupFunction<_Str2, _Str2>('branchi_rebase_range'),
         _interactiveRebase =
             lib.lookupFunction<_Str2, _Str2>('branchi_interactive_rebase'),
+        _saveCommitsAsPatch = lib
+            .lookupFunction<_Str2, _Str2>('branchi_save_commits_as_patch'),
+        _saveChangesAsPatch = lib
+            .lookupFunction<_Str2, _Str2>('branchi_save_changes_as_patch'),
+        _patchInfo = lib.lookupFunction<_Str1, _Str1>('branchi_patch_info'),
+        _applyPatch = lib.lookupFunction<_Str2, _Str2>('branchi_apply_patch'),
         _fileHistory =
             lib.lookupFunction<_Str2, _Str2>('branchi_file_history'),
         _fileCommitDiff =
@@ -801,6 +807,10 @@ class GitFfi {
   final _Str1 _skipRebase;
   final _Str2 _rebaseRange;
   final _Str2 _interactiveRebase;
+  final _Str2 _saveCommitsAsPatch;
+  final _Str2 _saveChangesAsPatch;
+  final _Str1 _patchInfo;
+  final _Str2 _applyPatch;
 
   /// Rebases the current branch onto [onto]; returns the decoded outcome.
   Map<String, dynamic> rebase(String path, String onto) =>
@@ -840,6 +850,31 @@ class GitFfi {
       _withStrings(
         [path, plan],
         (p) => _consumeJsonMap(_interactiveRebase(p[0], p[1])),
+      );
+
+  /// Writes commits to a patch file, as [options] says in JSON.
+  Map<String, dynamic> saveCommitsAsPatch(String path, String options) =>
+      _withStrings(
+        [path, options],
+        (p) => _consumeJsonMap(_saveCommitsAsPatch(p[0], p[1])),
+      );
+
+  /// Writes uncommitted changes to a patch file, as [options] says in JSON.
+  void saveChangesAsPatch(String path, String options) => _withStrings(
+        [path, options],
+        (p) => _consumeJson(_saveChangesAsPatch(p[0], p[1])),
+      );
+
+  /// What is in patch file [file].
+  Map<String, dynamic> patchInfo(String file) =>
+      _withStrings([file], (p) => _consumeJsonMap(_patchInfo(p[0])));
+
+  /// Applies a patch file, as [options] says in JSON; returns the decoded
+  /// outcome.
+  Map<String, dynamic> applyPatch(String path, String options) =>
+      _withStrings(
+        [path, options],
+        (p) => _consumeJsonMap(_applyPatch(p[0], p[1])),
       );
 
   /// Runs [call] with [args] as native strings, freeing them afterwards.

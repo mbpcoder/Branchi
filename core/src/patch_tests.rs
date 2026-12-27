@@ -467,6 +467,7 @@ fn commits_with_conflicts_are_continued() {
     assert_eq!((state.step, state.total), (2, 3));
     assert_eq!(state.message, "Two");
     assert_eq!(state.conflicts, ["lines.txt"]);
+    assert!(!state.unapplied);
     assert_eq!(subjects(&f, "b"), "One Mine first");
     assert!(f.read("b", "lines.txt").contains("<<<<<<<"));
     assert!(f
@@ -619,6 +620,7 @@ fn a_later_mail_that_does_not_fit_can_be_skipped() {
     assert_eq!(subjects(&f, "b"), "Two One Mine first");
     let state = f.repo("b").merge_state().unwrap().unwrap();
     assert_eq!((state.step, state.message.as_str()), (3, "Bad"));
+    assert!(state.unapplied);
     // Trying again isn't skipping.
     assert!(f.repo("b").continue_rebase(None).is_err());
     f.repo("b").skip_rebase_commit().unwrap();

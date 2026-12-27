@@ -959,6 +959,7 @@ impl GitRepo {
             total: 0,
             interactive: false,
             editing: false,
+            unapplied: false,
         };
         if self.is_applying_commits() {
             let message = fs::read_to_string(self.session_dir().join("final-commit"));
@@ -966,6 +967,10 @@ impl GitRepo {
             state.message = message.unwrap_or_default().trim_end().to_string();
             state.step = self.read_number("next");
             state.total = self.read_number("last");
+            // Git's own have none of this, and can't be continued here.
+            state.unapplied = self
+                .session()
+                .is_ok_and(|session| session.conflict != Some(state.step));
             return Ok(Some(state));
         }
         Ok(self.patched_files().map(|note| {
