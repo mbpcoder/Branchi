@@ -95,6 +95,8 @@ That is what Branchi is being built for.
   menu; deleting a branch with unmerged commits asks a second time
 - Stage or unstage files, hunks or single lines
 - Revert files and commit — or commit and push in one step
+- Optional helpers for the commit message: a type such as `feat(ui):`, and
+  co-authors picked from the repository's authors
 - Tick exactly the files to commit, staged or not, as a list or grouped by
   directory; ignored files can be shown and committed too
 - Discard the changes of a file, a folder, the ticked files or everything;
@@ -222,6 +224,15 @@ in one step. Right-click a file or folder to discard its changes, or use
 **Discard all** for everything unstaged. To stage part of a file, use
 **Stage hunk** in its diff, or click line numbers (Shift+click for a range).
 The **Files** view is a file tree with a built-in code editor.
+
+Two buttons by the commit message help writing it; both only edit the text, and
+Branchi never insists on a format. **Type** puts a
+[Conventional Commits](https://www.conventionalcommits.org) prefix such as
+`feat(ui)!:` in front of the summary, or changes the one that is there, and
+suggests the scopes used in recent commits. **Co-authors** lists the authors of
+the last 10,000 commits, with `.mailmap` applied; for someone else, type
+`Name <email>`. They are added at the end of the description as `Co-authored-by`
+lines, which GitHub and git read. Amending a commit keeps its co-authors.
 
 A diff marks the words that changed within a line. The two buttons above it
 put the old and new version **side by side** (where the panel is wide enough)
