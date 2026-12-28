@@ -7,7 +7,7 @@
 //!
 //! [Git Credential Manager]: https://github.com/git-ecosystem/git-credential-manager
 
-use crate::git::{optional, GitRepo};
+use crate::git::{optional, GitRepo, Proxy};
 use crate::hooks::login_path;
 use crate::ssh;
 use anyhow::{bail, Context, Result};
@@ -67,6 +67,8 @@ pub(crate) struct Login {
     dir: PathBuf,
     config: Option<git2::Config>,
     interactive: bool,
+    /// See [`use_proxy`].
+    proxy: Option<String>,
     ssh: ssh::Session,
     state: RefCell<LoginState>,
 }
@@ -80,13 +82,20 @@ struct LoginState {
 }
 
 impl Login {
-    /// Without `interactive` a helper may only use a stored login.
-    pub(crate) fn new(dir: &Path, config: Option<git2::Config>, interactive: bool) -> Self {
+    /// Without `interactive` a helper may only use a stored login. `proxy`
+    /// is the [`Proxy::bridge_url`] of the operation, for the helper.
+    pub(crate) fn new(
+        dir: &Path,
+        config: Option<git2::Config>,
+        interactive: bool,
+        proxy: Option<String>,
+    ) -> Self {
         Self {
             dir: dir.to_path_buf(),
             ssh: ssh::Session::new(dir, config.as_ref(), interactive),
             config,
             interactive,
+            proxy,
             state: RefCell::default(),
         }
     }
@@ -134,7 +143,7 @@ impl Login {
         // stored one may just be outdated, so forget it and get another.
         if let Some(used) = state.used.take() {
             if used.get("host") == request.get("host") {
-                let _ = git_credential(&self.dir, "reject", &used, self.interactive);
+                let _ = self.run("reject", &used);
                 state.refused += 1;
                 if state.refused > 1 {
                     let host = request.get("host").unwrap_or_default();
@@ -145,7 +154,7 @@ impl Login {
             }
         }
 
-        match git_credential(&self.dir, "fill", &request, self.interactive) {
+        match self.run("fill", &request) {
             Ok(Ok(login)) => {
                 let cred = git2::Cred::userpass_plaintext(
                     login.get("username").unwrap_or_default(),
@@ -171,6 +180,16 @@ impl Login {
         }
     }
 
+    /// Runs `git credential <action>` for this operation.
+    fn run(
+        &self,
+        action: &str,
+        credential: &Credential,
+    ) -> std::io::Result<std::result::Result<Credential, String>> {
+        let proxy = self.proxy.as_deref();
+        git_credential(&self.dir, action, credential, self.interactive, proxy)
+    }
+
     /// Passes on the operation's `result`: stores the login when it worked,
     /// or puts what went wrong with it in front of the error.
     pub(crate) fn finish<T>(&self, result: Result<T>) -> Result<T> {
@@ -178,7 +197,7 @@ impl Login {
         match result {
             Ok(value) => {
                 if let Some(used) = state.used.take() {
-                    let _ = git_credential(&self.dir, "approve", &used, self.interactive);
+                    let _ = self.run("approve", &used);
                 }
                 Ok(value)
             }
@@ -251,7 +270,7 @@ impl Credential {
 
 /// Splits an `http(s)://` address into protocol, user name (as written),
 /// host with port, and path.
-fn split_url(url: &str) -> Option<(String, Option<&str>, String, &str)> {
+pub(crate) fn split_url(url: &str) -> Option<(String, Option<&str>, String, &str)> {
     let (protocol, rest) = url.split_once("://")?;
     let protocol = protocol.to_ascii_lowercase();
     if protocol != "https" && protocol != "http" {
@@ -324,8 +343,25 @@ fn git_credential(
     action: &str,
     credential: &Credential,
     interactive: bool,
+    proxy: Option<&str>,
 ) -> std::io::Result<std::result::Result<Credential, String>> {
-    run_credential(git(dir), action, credential, interactive)
+    let mut command = git(dir);
+    if let Some(proxy) = proxy {
+        let get = |key| credential.get(key).unwrap_or_default();
+        use_proxy(&mut command, get("protocol"), get("host"), proxy);
+    }
+    run_credential(command, action, credential, interactive)
+}
+
+/// Makes the credential helpers that the git `command` runs reach `host`
+/// through `proxy`, whatever is configured: GCM connects to the host by
+/// itself, and doesn't support SOCKS proxies on Windows.
+pub(crate) fn use_proxy(command: &mut Command, protocol: &str, host: &str, proxy: &str) {
+    command.args(["-c", &format!("http.proxy={proxy}")]);
+    // Wins over a setting for this host, which wins over the one above.
+    if !host.is_empty() {
+        command.args(["-c", &format!("http.{protocol}://{host}.proxy={proxy}")]);
+    }
 }
 
 fn run_credential(
@@ -485,24 +521,29 @@ pub fn remove_credential_host(host: &str) -> Result<()> {
 /// Signs in to `host`, in the browser or however it's set up, and returns the
 /// user name. `repo` signs in to the account that repository uses.
 pub fn sign_in(host: &str, repo: Option<&Path>) -> Result<String> {
-    let (dir, request) = host_request(host, repo)?;
-    let login = git_credential(&dir, "fill", &request, true)
+    let (dir, request, proxy) = host_request(host, repo)?;
+    let url = proxy.bridge_url();
+    let login = git_credential(&dir, "fill", &request, true, url.as_deref())
         .context("git was not found")?
-        .map_err(anyhow::Error::msg)?;
+        .map_err(|message| proxy.explain(anyhow::Error::msg(message)))?;
     // The helper only stores it now.
-    git_credential(&dir, "approve", &login, true)?.map_err(anyhow::Error::msg)?;
+    git_credential(&dir, "approve", &login, true, url.as_deref())?.map_err(anyhow::Error::msg)?;
     Ok(login.get("username").unwrap_or_default().to_string())
 }
 
 /// Removes the stored logins for `host`; with `repo`, the ones that
 /// repository uses.
 pub fn sign_out(host: &str, repo: Option<&Path>) -> Result<()> {
-    let (dir, request) = host_request(host, repo)?;
+    let (dir, request, proxy) = host_request(host, repo)?;
+    let url = proxy.bridge_url();
+    let run = |action, credential: &Credential| {
+        git_credential(&dir, action, credential, false, url.as_deref())
+    };
     // There may be several accounts, given out one at a time.
     for _ in 0..20 {
-        match git_credential(&dir, "fill", &request, false).context("git was not found")? {
+        match run("fill", &request).context("git was not found")? {
             Ok(login) => {
-                git_credential(&dir, "reject", &login, false)?.map_err(anyhow::Error::msg)?;
+                run("reject", &login)?.map_err(anyhow::Error::msg)?;
             }
             Err(_) => {
                 forget_refresh_token(&dir, &request);
@@ -530,14 +571,23 @@ fn forget_refresh_token(dir: &Path, request: &Credential) {
     let _ = run_credential(command, "reject", &token, false);
 }
 
-fn host_request(host: &str, repo: Option<&Path>) -> Result<(PathBuf, Credential)> {
+/// Where to run `git credential` for `host`, its request, and the proxy.
+fn host_request(host: &str, repo: Option<&Path>) -> Result<(PathBuf, Credential, Proxy)> {
     let host = normalize_host(host)?;
-    let dir = match repo {
-        Some(repo) => GitRepo::open(repo)?.credential_dir().to_path_buf(),
-        None => std::env::temp_dir(),
+    let url = format!("https://{host}");
+    let request = Credential::for_url(&url).context("invalid host")?;
+    let (dir, proxy) = match repo {
+        Some(repo) => {
+            let repo = GitRepo::open(repo)?;
+            (repo.credential_dir().to_path_buf(), repo.host_proxy(&host)?)
+        }
+        None => {
+            let config = git2::Config::open_default().ok();
+            let proxy = Proxy::find(config.as_ref(), None, &url)?;
+            (std::env::temp_dir(), proxy)
+        }
     };
-    let request = Credential::for_url(&format!("https://{host}")).context("invalid host")?;
-    Ok((dir, request))
+    Ok((dir, request, proxy))
 }
 
 /// The host in what the user typed: a name, or any address on it.
@@ -680,8 +730,28 @@ impl GitRepo {
         self
     }
 
-    pub(crate) fn login(&self) -> Login {
-        Login::new(self.credential_dir(), self.repo.config().ok(), !self.quiet)
+    /// The login for an operation that uses `proxy`.
+    pub(crate) fn login(&self, proxy: &Proxy) -> Login {
+        Login::new(
+            self.credential_dir(),
+            self.repo.config().ok(),
+            !self.quiet,
+            proxy.bridge_url(),
+        )
+    }
+
+    /// The proxy to reach `host` with: the one of the first remote on it, as
+    /// a remote can have its own.
+    fn host_proxy(&self, host: &str) -> Result<Proxy> {
+        let config = self.repo.config().ok();
+        for name in self.repo.remotes()?.iter().flatten() {
+            let remote = self.repo.find_remote(name)?;
+            let url = remote.url().unwrap_or_default();
+            if split_url(url).is_some_and(|(protocol, _, h, _)| protocol == "https" && h == host) {
+                return Proxy::find(config.as_ref(), Some(name), url);
+            }
+        }
+        Proxy::find(config.as_ref(), None, &format!("https://{host}"))
     }
 
     fn credential_dir(&self) -> &Path {
@@ -915,6 +985,48 @@ mod tests {
 
     const URL: &str = "https://git.example/x.git";
 
+    fn no_proxy() -> Proxy {
+        Proxy::find(None, Some("none"), "").unwrap()
+    }
+
+    /// GCM can't use a SOCKS proxy, so helpers get an HTTP one, whichever
+    /// setting the SOCKS one is from.
+    #[test]
+    fn helpers_get_an_http_proxy_for_a_socks_one() {
+        for setting in [
+            "http.proxy",
+            "http.https://git.example.proxy",
+            "remote.origin.proxy",
+        ] {
+            let (dir, repo) = repo_with_helper();
+            repo.add_remote("origin", URL).unwrap();
+            let mut config = repo.local_config().unwrap();
+            config.set_str(setting, "socks5://127.0.0.1:9").unwrap();
+            let script =
+                "!f() { git config --get-urlmatch http.proxy https://git.example >> proxies; }; f";
+            config
+                .set_multivar("credential.helper", NO_VALUE, script)
+                .unwrap();
+            let check = |action: &str| {
+                let used = fs::read_to_string(dir.path().join("proxies")).unwrap_or_default();
+                let _ = fs::remove_file(dir.path().join("proxies"));
+                assert!(
+                    used.starts_with("http://127.0.0.1:"),
+                    "{setting} {action}: {used}"
+                );
+            };
+
+            let proxy = repo.host_proxy("git.example").unwrap();
+            let login = repo.login(&proxy);
+            assert!(ask(&login));
+            login.finish(Ok(())).unwrap();
+            check("fetch");
+
+            assert_eq!(sign_in("git.example", Some(dir.path())).unwrap(), "me");
+            check("sign in");
+        }
+    }
+
     fn ask(login: &Login) -> bool {
         login
             .credentials(URL, None, git2::CredentialType::USER_PASS_PLAINTEXT)
@@ -924,7 +1036,7 @@ mod tests {
     #[test]
     fn stores_a_login_that_worked() {
         let (dir, repo) = repo_with_helper();
-        let login = repo.login();
+        let login = repo.login(&no_proxy());
         assert!(ask(&login));
         login.finish(Ok(())).unwrap();
         let calls = fs::read_to_string(dir.path().join("calls")).unwrap();
@@ -938,7 +1050,7 @@ mod tests {
     fn replaces_a_refused_login_once() {
         let (dir, repo) = repo_with_helper();
         let repo = repo.without_prompts(true);
-        let login = repo.login();
+        let login = repo.login(&no_proxy());
         assert!(ask(&login));
         assert!(ask(&login));
         assert!(!ask(&login));
@@ -953,7 +1065,7 @@ mod tests {
     #[test]
     fn line_breaks_never_reach_a_helper() {
         let (dir, repo) = repo_with_helper();
-        let login = repo.login();
+        let login = repo.login(&no_proxy());
         let url = "https://git.example/x\nhost=evil.example";
         let _ = login.credentials(url, None, git2::CredentialType::USER_PASS_PLAINTEXT);
         assert!(!dir.path().join("calls").exists());
