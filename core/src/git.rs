@@ -383,7 +383,7 @@ impl GitRepo {
         let config = git2::Config::open_default().ok();
 
         let proxy = Proxy::find(config.as_ref(), None, url)?;
-        let login = Login::new(&std::env::temp_dir(), config, true);
+        let login = Login::new(&std::env::temp_dir(), config, true, proxy.bridge_url());
         let mut callbacks = git2::RemoteCallbacks::new();
         callbacks.credentials(|url, username, allowed| login.credentials(url, username, allowed));
 
@@ -1294,7 +1294,7 @@ impl GitRepo {
             .with_context(|| format!("remote not found: {remote_name}"))?;
 
         let proxy = self.proxy_for(&remote, false)?;
-        let login = self.login();
+        let login = self.login(&proxy);
         let mut callbacks = git2::RemoteCallbacks::new();
         callbacks.credentials(|url, username, allowed| login.credentials(url, username, allowed));
 
@@ -1521,7 +1521,7 @@ impl GitRepo {
 
         let proxy = self.proxy_for(&remote, true)?;
         let rejected = std::cell::RefCell::new(None::<String>);
-        let login = self.login();
+        let login = self.login(&proxy);
         let mut callbacks = git2::RemoteCallbacks::new();
         callbacks.credentials(|url, username, allowed| login.credentials(url, username, allowed));
         callbacks.push_update_reference(|_refname, status| {
@@ -1563,7 +1563,7 @@ impl GitRepo {
             .with_context(|| format!("remote not found: {remote_name}"))?;
         let proxy = self.proxy_for(&remote, true)?;
         let found = std::cell::Cell::new(None);
-        let login = self.login();
+        let login = self.login(&proxy);
         let mut callbacks = git2::RemoteCallbacks::new();
         callbacks.credentials(|url, username, allowed| login.credentials(url, username, allowed));
         callbacks.push_negotiation(|updates| {
@@ -1594,7 +1594,7 @@ impl GitRepo {
     ) -> Result<T> {
         let config = self.repo.config().ok();
         let proxy = Proxy::find(config.as_ref(), None, url)?;
-        let login = self.login();
+        let login = self.login(&proxy);
         let mut callbacks = git2::RemoteCallbacks::new();
         callbacks.credentials(|url, username, allowed| login.credentials(url, username, allowed));
         let mut options = git2::FetchOptions::new();
@@ -2390,7 +2390,7 @@ fn normalize_proxy_url(url: &str) -> Result<String> {
 ///
 /// Outside Windows, libgit2 connects to plain `http://` remotes directly
 /// whatever the proxy; only `https://` ones go through it.
-struct Proxy {
+pub(crate) struct Proxy {
     /// Set for a SOCKS proxy; libgit2 finds and uses other ones by itself.
     bridge: Option<SocksBridge>,
 }
@@ -2398,7 +2398,11 @@ struct Proxy {
 impl Proxy {
     /// The proxy to reach `url`, the address of `remote` (`None` for a
     /// clone).
-    fn find(config: Option<&git2::Config>, remote: Option<&str>, url: &str) -> Result<Self> {
+    pub(crate) fn find(
+        config: Option<&git2::Config>,
+        remote: Option<&str>,
+        url: &str,
+    ) -> Result<Self> {
         let bridge = match configured_proxy(config, remote, url) {
             Some(proxy) if is_socks_url(&proxy) => {
                 let proxy = SocksProxy::parse(&proxy).context("invalid SOCKS proxy address")?;
@@ -2407,6 +2411,12 @@ impl Proxy {
             _ => None,
         };
         Ok(Self { bridge })
+    }
+
+    /// The HTTP address of a SOCKS proxy, for programs that only know HTTP
+    /// ones. It works until this is dropped.
+    pub(crate) fn bridge_url(&self) -> Option<String> {
+        self.bridge.as_ref().map(SocksBridge::url)
     }
 
     fn options<'a>(&self) -> git2::ProxyOptions<'a> {
@@ -2419,7 +2429,7 @@ impl Proxy {
     }
 
     /// Puts the SOCKS proxy's own error, if any, in front of `error`.
-    fn explain(&self, error: anyhow::Error) -> anyhow::Error {
+    pub(crate) fn explain(&self, error: anyhow::Error) -> anyhow::Error {
         match self.bridge.as_ref().and_then(SocksBridge::error) {
             Some(message) => error.context(message),
             None => error,

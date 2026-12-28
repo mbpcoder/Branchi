@@ -12,8 +12,8 @@
 //!
 //! Transfers are left to `git lfs`.
 
-use crate::credentials::{git, git_is_installed};
-use crate::git::{configured_proxy, optional, GitRepo};
+use crate::credentials::{git, git_is_installed, split_url, use_proxy};
+use crate::git::{configured_proxy, optional, GitRepo, Proxy};
 use crate::ssh;
 use anyhow::{bail, Context, Result};
 use git2::Oid;
@@ -808,12 +808,25 @@ impl GitRepo {
         let is_http = url.starts_with("http://") || url.starts_with("https://");
         // `git lfs` doesn't know `remote.<name>.proxy`.
         let proxy = configured_proxy(Some(&config), remote, &url);
-        ssh::run_asking(
+        // It knows SOCKS proxies, but the credential helpers it runs may not.
+        // Plain HTTP can't use the bridge: `git lfs` may send requests for
+        // several hosts over one connection.
+        let https = split_url(&url).filter(|(protocol, ..)| protocol == "https");
+        let bridge = match https {
+            Some((_, _, host, _)) => Some((Proxy::find(Some(&config), remote, &url)?, host)),
+            None => None,
+        };
+        let bridge_url = bridge
+            .as_ref()
+            .and_then(|(proxy, host)| Some((proxy.bridge_url()?, host)));
+        let result = ssh::run_asking(
             !self.quiet,
             || "signing in was cancelled".into(),
             |askpass, answers| {
                 let mut command = git(workdir);
-                if let Some(proxy) = proxy.as_ref().filter(|proxy| !proxy.is_empty()) {
+                if let Some((proxy, host)) = &bridge_url {
+                    use_proxy(&mut command, "https", host, proxy);
+                } else if let Some(proxy) = proxy.as_ref().filter(|proxy| !proxy.is_empty()) {
                     command.args(["-c", &format!("http.proxy={proxy}")]);
                 }
                 command
@@ -852,7 +865,11 @@ impl GitRepo {
                 })
             },
             str::to_string,
-        )
+        );
+        result.map_err(|e| match &bridge {
+            Some((proxy, _)) => proxy.explain(e),
+            None => e,
+        })
     }
 
     /// Keeps `content` of `path` in Git LFS; returns its pointer.
